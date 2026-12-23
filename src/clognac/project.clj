@@ -1,0 +1,122 @@
+(ns clognac.project
+  "Quality of the namespaces of a Git repository: `clognac.source`, plus what
+  only the project knows - who changes a file, how often, and who tests it."
+  (:require [clognac.source :as source]
+            [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [clojure.pprint :as pprint]
+            [clojure.string :as str]))
+
+(def ^:private year-in-seconds (* 365 24 60 60))
+(def ^:private clojure-files ["*.clj" "*.cljs" "*.cljc"])
+
+(defn- git [root & args]
+  (let [{:keys [exit out err]} (apply shell/sh "git" "-c" "core.quotepath=off" (concat args [:dir root]))]
+    (if (zero? exit)
+      out
+      (throw (ex-info (str "git " (first args) ": " (str/trim err)) {:root root :args args})))))
+
+;; ---------------------------------------------------------------- history
+
+(def ^:private log-format "--format=@%x09%ct%x09%aN")
+
+(defn parse-log
+  "Reads `git log --numstat`, whose commits start with `@<tab>time<tab>author`.
+
+  - `:files`: `{path {:commits n, :authors {name added-lines}}}`, where only the
+    commits made after `since`, in epoch seconds, are counted;
+  - `:active`: the authors of those commits."
+  [log since]
+  (loop [[line & more] (str/split-lines log), author nil, recent? false, history {:files {} :active #{}}]
+    (if (nil? line)
+      history
+      (let [[added time path] (str/split line #"\t" 3)
+            commit?           (= "@" added)]
+        (cond
+          commit?
+          (let [recent? (>= (parse-long time) since)]
+            (recur more path recent? (cond-> history recent? (update :active conj path))))
+
+          path
+          (recur more author recent?
+                 (cond-> history
+                   recent?            (update-in [:files path :commits] (fnil inc 0))
+                   (parse-long added) (update-in [:files path :authors author] (fnil + 0) (parse-long added))))
+
+          :else
+          (recur more author recent? history))))))
+
+(defn bus-factor
+  "How many active authors it takes to gather half of the lines of a file.
+
+  0 when they do not: the knowledge left with former contributors."
+  [authors active]
+  (let [total (reduce + (vals authors))
+        sums  (reductions + (sort > (vals (select-keys authors active))))]
+    (if (zero? total)
+      0
+      (or (first (keep-indexed (fn [i sum] (when (>= (* 2 sum) total) (inc i))) sums))
+          0))))
+
+(defn- history
+  "Counted back from the last commit, not from today: same commit, same figures."
+  [root]
+  (let [head (parse-long (str/trim (git root "log" "-1" "--format=%ct")))]
+    (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--" clojure-files)
+               (- head year-in-seconds))))
+
+;; ---------------------------------------------------------------- tests
+
+(defn- test-file? [path]
+  (boolean (re-find #"(^|/)test/" path)))
+
+(defn tested-namespaces
+  "The names the test namespaces require, or mirror: `a.b-test` tests `a.b`."
+  [test-analyses]
+  (into #{} (mapcat (fn [{:keys [ns requires]}]
+                      (cond-> requires ns (conj (str/replace ns #"-test$" "")))))
+        test-analyses))
+
+;; ---------------------------------------------------------------- entry points
+
+(defn- analyze-file [root path]
+  (try
+    (assoc (source/analyze (slurp (io/file root path))) :file path)
+    (catch Exception e
+      {:file path :error (ex-message e)})))
+
+(defn analyze
+  "The metrics of every source file of a repository, those of the tests aside.
+
+  Adds to `clognac.source/analyze`:
+  - `:commits`: over the last 12 months;
+  - `:bus-factor`: see `bus-factor`;
+  - `:tested?`: a test namespace requires it, or bears its name.
+
+  A file that does not parse has an `:error` instead of metrics."
+  [root]
+  (let [paths                      (remove str/blank? (str/split-lines (apply git root "ls-files" clojure-files)))
+        existing                   (filter #(.exists (io/file root %)) paths)
+        analyses                   (doall (pmap #(analyze-file root %) existing))
+        {tests true sources false} (group-by (comp test-file? :file) analyses)
+        tested                     (tested-namespaces tests)
+        {:keys [files active]}     (history root)]
+    (for [{:keys [file ns] :as analysis} sources
+          :let [{:keys [commits authors]} (files file)]]
+      (-> (dissoc analysis :requires)
+          (assoc :commits    (or commits 0)
+                 :bus-factor (bus-factor authors active)
+                 :tested?    (contains? tested ns))))))
+
+(defn -main
+  "Prints the 30 files with unhealthy functions that change the most."
+  [& [root]]
+  (let [analyses (analyze (or root "."))
+        rows     (for [{:keys [unhealthy] :as analysis} (sort-by (comp - :commits) analyses)
+                       :when (seq unhealthy)]
+                   (assoc analysis :unhealthy (count unhealthy)))]
+    (pprint/print-table [:file :lines :unhealthy :commits :bus-factor :tested?] (take 30 rows))
+    (println (format "\n%d of %d files have unhealthy functions" (count rows) (count analyses)))
+    (doseq [{:keys [file error]} (filter :error analyses)]
+      (println "not analyzed:" file "-" error))
+    (shutdown-agents)))

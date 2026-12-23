@@ -1,0 +1,63 @@
+# Clognac - the health of your Clojure namespaces, while you read them
+
+*Clognac* = **Cl**ojure + **cognac**. It tells which namespaces of a project are hard to change, and why: functions with too many conditionals, files that change all the time, code that nobody tests or that nobody left knows.
+
+> [!NOTE]
+> Work in progress. The analysis works, from the command line. The goal is an IntelliJ plugin, next to [Cursive](https://cursive-ide.com), that shows it for the file being read.
+
+## Try it
+
+```shell
+git clone https://github.com/hiram-madelaine/clognac.git && cd clognac
+clojure -M -m clognac.project path/to/a/git/repository
+```
+
+It prints the files with unhealthy functions, those that change the most first. Nothing to configure, and the project is only read, never loaded.
+
+## What it looks at
+
+In the file (`clognac.source`):
+
+| Metric | Meaning |
+|---|---|
+| `:unhealthy` | the functions that break one of the rules below, with their line and the reasons |
+| `:longest` | the longest function |
+| `:nesting` | the deepest nesting of `(`, `[` and `{` |
+| `:lines` | the lines that are not blank |
+
+In the project (`clognac.project`):
+
+| Metric | Meaning |
+|---|---|
+| `:commits` | commits over the last 12 months |
+| `:bus-factor` | how many active authors gather half of the lines, 0 when the knowledge is gone |
+| `:tested?` | a test namespace requires it, or bears its name followed by `-test` |
+
+A function is unhealthy when it is:
+
+* `:deep`: more than 3 levels of conditionals;
+* `:bumpy`: more than one block of nested conditionals, one after the other;
+* `:long`: more than 70 lines and more than 4 conditionals.
+
+The thresholds are absolute: the health of a namespace does not depend on that of the others.
+
+## Known limits
+
+* Only the conditionals of `clojure.core` count, by their name: a macro that branches is not seen.
+* `:tested?` says that a test loads the namespace, not that it covers it.
+* The tests are the files under a `test` directory.
+* A renamed file starts a new history.
+
+## Development
+
+```shell
+./test.sh
+```
+
+## Credits
+
+The rules come from the work of Adam Tornhill, *Your Code as a Crime Scene* and *Software Design X-Rays*: hotspots, bumpy roads, and knowledge that leaves with people. The code is read with [rewrite-clj](https://github.com/clj-commons/rewrite-clj).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
