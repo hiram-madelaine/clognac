@@ -20,6 +20,23 @@
 
 (def ^:private log-format "--format=@%x09%ct%x09%aN")
 
+(defn- read-line-of-log
+  "Adds a line to the history; `:author` and `:recent?` are those of its commit."
+  [since {:keys [author recent?] :as history} line]
+  (let [[added time path] (str/split line #"\t" 3)]
+    (cond
+      (= "@" added)
+      (let [recent? (>= (parse-long time) since)]
+        (cond-> (assoc history :author path :recent? recent?)
+          recent? (update :active conj path)))
+
+      path
+      (cond-> history
+        recent?            (update-in [:files path :commits] (fnil inc 0))
+        (parse-long added) (update-in [:files path :authors author] (fnil + 0) (parse-long added)))
+
+      :else history)))
+
 (defn parse-log
   "Reads `git log --numstat`, whose commits start with `@<tab>time<tab>author`.
 
@@ -27,24 +44,8 @@
     commits made after `since`, in epoch seconds, are counted;
   - `:active`: the authors of those commits."
   [log since]
-  (loop [[line & more] (str/split-lines log), author nil, recent? false, history {:files {} :active #{}}]
-    (if (nil? line)
-      history
-      (let [[added time path] (str/split line #"\t" 3)
-            commit?           (= "@" added)]
-        (cond
-          commit?
-          (let [recent? (>= (parse-long time) since)]
-            (recur more path recent? (cond-> history recent? (update :active conj path))))
-
-          path
-          (recur more author recent?
-                 (cond-> history
-                   recent?            (update-in [:files path :commits] (fnil inc 0))
-                   (parse-long added) (update-in [:files path :authors author] (fnil + 0) (parse-long added))))
-
-          :else
-          (recur more author recent? history))))))
+  (-> (reduce (partial read-line-of-log since) {:files {} :active #{}} (str/split-lines log))
+      (select-keys [:files :active])))
 
 (defn bus-factor
   "How many active authors it takes to gather half of the lines of a file.

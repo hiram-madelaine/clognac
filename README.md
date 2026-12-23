@@ -67,6 +67,8 @@ The thresholds are absolute: the health of a namespace does not depend on that o
 ./test.sh
 ```
 
+Clognac is developed with Clognac: a test fails when one of its own functions is unhealthy. Fix the function, not the threshold.
+
 ## Credits
 
 The rules come from the work of Adam Tornhill, *Your Code as a Crime Scene* and *Software Design X-Rays*: hotspots, bumpy roads, and knowledge that leaves with people. The code is read with [rewrite-clj](https://github.com/clj-commons/rewrite-clj).

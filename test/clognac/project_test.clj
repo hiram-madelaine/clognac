@@ -74,3 +74,8 @@
     (let [root (repository "trunk" {"a.clj" "(ns before)"})]
       (commit root {"a.clj" "(ns after)"})
       (is (= "after" (:ns (project/base-analysis (io/file root "a.clj"))))))))
+
+(deftest clognac-is-healthy
+  (is (empty? (for [{:keys [file unhealthy error]} (project/analyze ".")
+                    :when (or error (seq unhealthy))]
+                [file (or error unhealthy)]))))
