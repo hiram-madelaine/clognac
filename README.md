@@ -16,7 +16,7 @@ It prints the files with unhealthy functions, those that change the most first. 
 
 ## In IntelliJ
 
-The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. It follows the file being read, and its changes once they are saved.
+The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. It follows the file being read, and its changes once they are saved.
 
 To build the plugin, with Java 17:
 

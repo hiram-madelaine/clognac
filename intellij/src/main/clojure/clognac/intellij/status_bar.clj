@@ -9,13 +9,16 @@
            [com.intellij.openapi.application ApplicationManager]
            [com.intellij.openapi.diagnostic Logger]
            [com.intellij.openapi.fileEditor FileDocumentManager FileDocumentManagerListener FileEditorManager
-            FileEditorManagerListener]
+            FileEditorManagerListener OpenFileDescriptor]
            [com.intellij.openapi.project Project]
+           [com.intellij.openapi.ui.popup JBPopupFactory]
+           [com.intellij.openapi.ui.popup.util BaseListPopupStep]
            [com.intellij.openapi.util Disposer]
            [com.intellij.openapi.util.text StringUtil]
            [com.intellij.openapi.vfs VirtualFile]
-           [com.intellij.openapi.wm StatusBar StatusBarWidget StatusBarWidget$TextPresentation StatusBarWidgetFactory]
-           [java.awt Component]))
+           [com.intellij.openapi.wm StatusBar StatusBarWidget StatusBarWidget$MultipleTextValuesPresentation
+            StatusBarWidgetFactory]
+           [java.util List]))
 
 (set! *warn-on-reflection* true)
 
@@ -66,6 +69,23 @@
   (when-let [lines (seq (summary/details analysis))]
     (str "<html>" (str/join "<br>" (map #(StringUtil/escapeXmlEntities %) lines)) "</html>")))
 
+(defn- popup
+  "The list of the unhealthy functions: choosing one goes to its line.
+
+  nil without any, and a click does nothing. The lines are those of the last
+  analysis: what is typed since then, until it is saved, shifts them."
+  [^Project project {:keys [^VirtualFile file analysis]}]
+  (when-let [functions (seq (:unhealthy analysis))]
+    (let [lines     (vec (summary/details analysis))
+          line->row (zipmap lines (map :line functions))]
+      (.createListPopup
+       (JBPopupFactory/getInstance)
+       (proxy [BaseListPopupStep] [nil ^List lines]
+         (onChosen [line _final?]
+           ;; once the popup is closed; the editor counts from 0
+           (.doFinalStep ^BaseListPopupStep this
+                         #(.navigate (OpenFileDescriptor. project file (int (dec (line->row line))) (int 0)) true))))))))
+
 (defn- widget [^Project project]
   (let [state (atom nil)]
     (reify
@@ -92,10 +112,10 @@
           (refresh)))
       (dispose [_])
 
-      StatusBarWidget$TextPresentation
-      (getText [_] (summary/status (:analysis @state)))
+      StatusBarWidget$MultipleTextValuesPresentation
+      (getSelectedValue [_] (summary/status (:analysis @state)))
       (getTooltipText [_] (tooltip (:analysis @state)))
-      (getAlignment [_] Component/CENTER_ALIGNMENT))))
+      (getPopup [_] (popup project @state)))))
 
 ;; def-extension overrides every method of the interface: one that is not
 ;; defined here throws, even when the interface has a default for it
