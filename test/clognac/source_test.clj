@@ -65,3 +65,18 @@
     (testing "methods that share a name"
       (is (= [[nil :new] 0] (changes [["m" [:deep]]] [["m" [:deep]] ["m" [:deep]]])))
       (is (= [[nil] 1] (changes [["m" [:deep]] ["m" [:deep]]] [["m" [:deep]]]))))))
+
+(deftest ignored-functions
+  (let [deep      "(defn f [] (when a (if b (if c (if d 1)))))"
+        unhealthy #(count (:unhealthy (source/analyze %)))]
+    (is (= 1 (unhealthy deep)))
+    (is (= 0 (unhealthy (str "#_:clognac/ignore\n" deep))))
+    (testing "only the next function"
+      (is (= 1 (unhealthy (str "#_:clognac/ignore " deep "\n" deep)))))
+    (testing "next to other markers and comments"
+      (is (= 0 (unhealthy (str "#_:clognac/ignore\n;; a table\n#_:clj-kondo/ignore\n" deep))))
+      (is (= 0 (unhealthy (str "#_:clj-kondo/ignore #_:clognac/ignore " deep))))
+      (is (= 1 (unhealthy (str "#_:clj-kondo/ignore " deep)))))
+    (testing "in a container"
+      (is (= 1 (unhealthy (str "(do #_:clognac/ignore " deep " " deep ")"))))
+      (is (= 0 (unhealthy (str "#_:clognac/ignore (do " deep " " deep ")")))))))

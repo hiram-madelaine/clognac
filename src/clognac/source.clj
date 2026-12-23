@@ -59,13 +59,33 @@
 
 ;; ---------------------------------------------------------------- functions
 
+(defn- ignore-marker?
+  "Is it `#_:clognac/ignore`?"
+  [n]
+  (and (= :uneval (node/tag n))
+       (some #(= ":clognac/ignore" (node/string %)) (node/children n))))
+
+(defn- children-to-check
+  "The children, without those that follow a `#_:clognac/ignore`.
+
+  Another `#_` may stand in between, such as that of clj-kondo."
+  [n]
+  (:kept (reduce (fn [{:keys [ignore?] :as state} child]
+                   (cond
+                     (ignore-marker? child)          (assoc state :ignore? true)
+                     (ignored-tags (node/tag child)) state
+                     ignore?                         (assoc state :ignore? false)
+                     :else                           (update state :kept conj child)))
+                 {:kept [] :ignore? false}
+                 (node/children n))))
+
 (defn- functions
-  "The top-level forms, and those of the `containers`."
+  "The top-level forms, and those of the `containers`, but the ignored ones."
   [n]
   (let [h (head n)]
     (cond
       (#{"ns" "comment"} h)                               nil
-      (or (containers h) (transparent-tags (node/tag n))) (mapcat functions (children n))
+      (or (containers h) (transparent-tags (node/tag n))) (mapcat functions (children-to-check n))
       h                                                   [n])))
 
 (defn- condition-trees

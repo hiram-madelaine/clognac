@@ -51,12 +51,14 @@ A function is unhealthy when it is:
 * `:bumpy`: more than one block with at least 3 levels of conditionals, one after the other;
 * `:long`: more than 70 lines, with such a block or more than 9 conditionals.
 
+To leave a function out, write `#_:clognac/ignore` before it, as you would with clj-kondo.
+
 The thresholds are absolute: the health of a namespace does not depend on that of the others.
 
 ## Known limits
 
 * Only the conditionals of `clojure.core` count, by their name: a macro that branches is not seen.
-* A function that returns a long table, one entry per field and a conditional in most of them, is `:long` although it is easy to read.
+* A function that returns a long table, one entry per field and a conditional in most of them, is `:long` although it is easy to read: ignore it.
 * `:tested?` says that a test loads the namespace, not that it covers it.
 * The tests are the files under a `test` directory.
 * A renamed file starts a new history.
