@@ -10,3 +10,5 @@ pom.xml.asc
 .*
 !/.github/
 !/.gitignore
+/intellij/build
+!/intellij/gradle/wrapper/gradle-wrapper.jar

@@ -3,7 +3,7 @@
 *Clognac* = **Cl**ojure + **cognac**. It tells which namespaces of a project are hard to change, and why: functions with too many conditionals, files that change all the time, code that nobody tests or that nobody left knows.
 
 > [!NOTE]
-> Work in progress. The analysis works, from the command line. The goal is an IntelliJ plugin, next to [Cursive](https://cursive-ide.com), that shows it for the file being read.
+> Work in progress. The analysis works, from the command line. The IntelliJ plugin, next to [Cursive](https://cursive-ide.com), is a first draft: it shows the unhealthy functions of the file being read, nothing about the project yet.
 
 ## Try it
 
@@ -13,6 +13,18 @@ clojure -M -m clognac.project path/to/a/git/repository
 ```
 
 It prints the files with unhealthy functions, those that change the most first. Nothing to configure, and the project is only read, never loaded.
+
+## In IntelliJ
+
+The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. It follows the file being read, and its changes once they are saved.
+
+To build the plugin, with Java 17:
+
+```shell
+cd intellij && ./gradlew buildPlugin
+```
+
+Then *Settings | Plugins | ⚙ | Install Plugin from Disk…*, pick `intellij/build/distributions/clognac-0.1.0.zip`, and restart. It needs IntelliJ 2023.3 or later; it has been tried on 2026.2 only.
 
 ## What it looks at
 
