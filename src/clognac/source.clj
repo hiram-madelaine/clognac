@@ -19,8 +19,12 @@
   #{"defrecord" "deftype" "extend-type" "extend-protocol" "do" ":clj" ":cljs" ":default"})
 
 (def thresholds
-  "Beyond any of these, a function is unhealthy: see `reasons`."
-  {:depth 3, :bumps 1, :lines 70, :conditions 4})
+  "Beyond any of these, a function is unhealthy: see `reasons`.
+
+  `:bump` is the levels beyond which a block of conditionals counts as a bump.
+  Two are common in healthy code: a guard in a `doseq`, a `when` around an
+  optional element of a view, a `cond->` in a `when`."
+  {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9})
 
 ;; ---------------------------------------------------------------- reading nodes
 
@@ -78,7 +82,7 @@
 
   - `:deep`: too many levels of conditionals;
   - `:bumpy`: several blocks of nested conditionals, one after the other;
-  - `:long`: many lines and many conditionals.
+  - `:long`: many lines, with such a block or many conditionals.
 
   A `def` is a table of data: only its depth counts, the bumps and the lines
   are those of entries that have nothing to do with one another."
@@ -86,7 +90,7 @@
   (let [trees (condition-trees n)
         data? (= "def" (head n))
         over? (fn [rule value] (> value (thresholds rule)))
-        bump? (fn [tree] (> (depth tree) 1))]
+        bump? (fn [tree] (over? :bump (depth tree)))]
     (cond-> []
       (over? :depth (transduce (map depth) max 0 trees))
       (conj :deep)
@@ -94,7 +98,9 @@
       (and (not data?) (over? :bumps (count (filter bump? trees))))
       (conj :bumpy)
 
-      (and (not data?) (over? :lines lines) (over? :conditions (transduce (map size) + 0 trees)))
+      (and (not data?)
+           (over? :lines lines)
+           (or (some bump? trees) (over? :conditions (transduce (map size) + 0 trees))))
       (conj :long))))
 
 (defn- function-metrics [n]

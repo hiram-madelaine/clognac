@@ -3,8 +3,10 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
-(def bump "(when a (if b 1 2))")
-(def long-body (str/join "\n" (concat (repeat 5 "(if a 1 2)") (repeat 70 "x"))))
+(def bump "(when a (if b (if c 1 2)))")
+(def two-levels "(when a (if b 1 2))")
+(defn- long-body [conditionals]
+  (str/join "\n" (concat (repeat conditionals "(if a 1 2)") (repeat 70 "x"))))
 
 (defn- unhealthy [& code]
   (mapv (juxt :name :line :reasons) (:unhealthy (source/analyze (apply str code)))))
@@ -12,19 +14,24 @@
 (deftest unhealthy-functions
   (testing "several bumps, a single one is fine"
     (is (= [["f" 2 [:bumpy]]] (unhealthy "(ns a)\n(defn f [] " bump bump ")")))
-    (is (= [] (unhealthy "(defn f [] " bump " (if c 1 2))"))))
+    (is (= [] (unhealthy "(defn f [] " bump two-levels ")"))))
+  (testing "two levels are not a bump: a guard in a loop, an optional element of a view"
+    (is (= [] (unhealthy "(defn f [] " two-levels two-levels two-levels ")"))))
   (testing "strings, comments and discarded forms are not code"
     (is (= [] (unhealthy "(defn f [] " bump " \"" bump "\" #_" bump ") ; " bump)))
     (is (= [] (unhealthy "(comment " bump bump ")"))))
   (testing "too deep, whatever the metadata before the name"
     (is (= [["g" 1 [:deep]]] (unhealthy "(defn- ^:export ^{:doc \"a b\"} g [] (if a (if b (if c (if d 1)))))"))))
-  (testing "long, with conditionals"
-    (is (= [["f" 1 [:long]]] (unhealthy "(defn f [] " long-body ")"))))
+  (testing "long, with many conditionals"
+    (is (= [["f" 1 [:long]]] (unhealthy "(defn f [] " (long-body 10) ")")))
+    (is (= [] (unhealthy "(defn f [] " two-levels (long-body 7) ")"))))
+  (testing "long, with few conditionals but a bump"
+    (is (= [["f" 1 [:long]]] (unhealthy "(defn f [] " bump (long-body 1) ")"))))
   (testing "a def is data: its bumps and its lines do not count, its depth does"
-    (is (= [] (unhealthy "(def table [" bump bump long-body "])")))
+    (is (= [] (unhealthy "(def table [" bump bump (long-body 10) "])")))
     (is (= [["t" 1 [:deep]]] (unhealthy "(def t (if a (if b (if c (if d 1)))))"))))
   (testing "an anonymous function counts in the one that holds it"
-    (is (= [["f" 1 [:bumpy]]] (unhealthy "(defn f [] #(when a (if b 1 2)) " bump ")")))))
+    (is (= [["f" 1 [:bumpy]]] (unhealthy "(defn f [] #" bump " " bump ")")))))
 
 (deftest functions-in-containers
   (testing "each method stands for itself"
