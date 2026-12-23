@@ -1,6 +1,7 @@
 (ns clognac.intellij.status-bar
   "The health of the file being read, in the status bar."
-  (:require [clognac.source :as source]
+  (:require [clognac.project :as project]
+            [clognac.source :as source]
             [clognac.summary :as summary]
             [clojure.string :as str]
             [com.github.ericdallo.clj4intellij.app-manager :as app]
@@ -31,13 +32,17 @@
   (contains? #{"clj" "cljs" "cljc"} (.getExtension file)))
 
 (defn- analyze
-  "The analysis of what the editor holds, saved or not."
+  "The analysis of what the editor holds, saved or not, compared to the base of
+  the branch when there is one."
   [^VirtualFile file]
   (let [text @(app/read-action!
                {:run-fn #(some-> (.getDocument (FileDocumentManager/getInstance) file) .getText)})]
     (when text
       (try
-        (source/analyze text)
+        (let [analysis (source/analyze text)
+              base     (when (.isInLocalFileSystem file)
+                         (project/base-analysis (.getPath file)))]
+          (cond-> analysis base (source/compare-with base)))
         (catch Exception e
           {:error (ex-message e)})))))
 

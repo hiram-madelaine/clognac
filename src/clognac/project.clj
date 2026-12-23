@@ -65,6 +65,34 @@
     (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--" clojure-files)
                (- head year-in-seconds))))
 
+;; ---------------------------------------------------------------- base of the branch
+
+(defn- try-git [root & args]
+  (try
+    (apply git root args)
+    (catch clojure.lang.ExceptionInfo _ nil)))
+
+(defn- base-commit
+  "Where the current branch left the main one, or `HEAD` without a main one."
+  [root]
+  (some-> (or (some #(try-git root "merge-base" "HEAD" %)
+                    ["origin/HEAD" "origin/main" "origin/master" "main" "master"])
+              (try-git root "rev-parse" "--verify" "HEAD"))
+          str/trim))
+
+(defn base-analysis
+  "The analysis of a file as it was at the base of the branch.
+
+  That of an empty file when it did not exist yet. nil when there is nothing to
+  compare to: no Git, no commit, or a version that does not parse."
+  [file]
+  (let [file (.getAbsoluteFile (io/file file))
+        root (.getParentFile file)]
+    (try
+      (when-let [commit (base-commit root)]
+        (source/analyze (or (try-git root "show" (str commit ":./" (.getName file))) "")))
+      (catch Exception _ nil))))
+
 ;; ---------------------------------------------------------------- tests
 
 (defn- test-file? [path]

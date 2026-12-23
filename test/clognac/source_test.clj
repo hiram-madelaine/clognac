@@ -48,3 +48,20 @@
     (is (every? (:requires (source/analyze text)) ["a.c" "a.d"]))
     (is (= {:ns nil :requires nil :lines 0 :nesting 0 :longest nil :unhealthy []} (source/analyze "")))
     (is (thrown? Exception (source/analyze "(defn f [")))))
+
+(deftest compare-with
+  (let [changes (fn [before after]
+                  (let [functions (fn [pairs] {:unhealthy (for [[n reasons] pairs] {:name n :reasons reasons})})
+                        compared  (source/compare-with (functions after) (functions before))]
+                    [(map :change (:unhealthy compared)) (:fixed compared)]))]
+    (is (= [[nil] 0] (changes [["f" [:deep]]] [["f" [:deep]]])))
+    (is (= [[:new] 0] (changes [] [["f" [:deep]]])))
+    (is (= [[:worse] 0] (changes [["f" [:deep]]] [["f" [:deep :long]]])))
+    (testing "better, but still unhealthy"
+      (is (= [[nil] 0] (changes [["f" [:deep :long]]] [["f" [:long]]]))))
+    (is (= [[] 1] (changes [["f" [:deep]]] [])))
+    (testing "renamed"
+      (is (= [[:new] 1] (changes [["f" [:deep]]] [["g" [:deep]]]))))
+    (testing "methods that share a name"
+      (is (= [[nil :new] 0] (changes [["m" [:deep]]] [["m" [:deep]] ["m" [:deep]]])))
+      (is (= [[nil] 1] (changes [["m" [:deep]] ["m" [:deep]]] [["m" [:deep]]]))))))

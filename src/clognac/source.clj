@@ -124,7 +124,7 @@
        (filter #(= :token (node/tag %)))
        (into #{} (map node/string))))
 
-;; ---------------------------------------------------------------- entry point
+;; ---------------------------------------------------------------- entry points
 
 (defn analyze
   "The metrics of the text of a Clojure file. Throws when it does not parse.
@@ -145,3 +145,26 @@
      :nesting   (nesting root)
      :longest   (when (seq code) (dissoc (apply max-key :lines code) :data? :reasons))
      :unhealthy (into [] (comp (filter (comp seq :reasons)) (map #(dissoc % :data?))) functions)}))
+
+(defn compare-with
+  "Tells what changed in an analysis since `base`, that of an older version.
+
+  - each unhealthy function has a `:change`: `:new` when it was healthy or did
+    not exist, `:worse` when it has a reason it had not, nil otherwise;
+  - `:fixed`: how many functions are no longer unhealthy, or no longer there.
+
+  Functions are matched by name, so a renamed one is both new and fixed. Those
+  that share a name, such as the methods of a multimethod, are matched in order."
+  [{:keys [unhealthy] :as analysis} base]
+  (loop [[{:keys [name reasons] :as function} & more] unhealthy
+         before   (group-by :name (:unhealthy base))
+         compared []]
+    (if function
+      (let [old    (first (before name))
+            change (cond
+                     (nil? old)                                :new
+                     (not-every? (set (:reasons old)) reasons) :worse)]
+        (recur more (update before name rest) (conj compared (assoc function :change change))))
+      (assoc analysis
+             :unhealthy compared
+             :fixed     (transduce (map count) + 0 (vals before))))))
