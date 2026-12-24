@@ -41,6 +41,11 @@ java {
 }
 
 tasks {
+    // asks GitHub for a newer version of the Gradle plugin, without a timeout:
+    // the build hangs when GitHub does
+    initializeIntelliJPlugin {
+        selfUpdateCheck.set(false)
+    }
     patchPluginXml {
         sinceBuild.set("233")
     }
