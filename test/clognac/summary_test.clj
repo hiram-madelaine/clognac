@@ -16,3 +16,12 @@
   (is (= ["EOF"] (summary/details {:error "EOF"})))
   (is (= "" (summary/status nil)))
   (is (empty? (summary/details nil))))
+
+(deftest context
+  (is (= "42 commits in 12 months, 1 author knows half of it, not tested"
+         (summary/context {:commits 42 :bus-factor 1 :tested? false})))
+  (is (= "1 commit in 12 months, 2 authors know half of it, tested"
+         (summary/context {:commits 1 :bus-factor 2 :tested? true})))
+  (is (= "0 commits in 12 months, those who know it are gone"
+         (summary/context {:commits 0 :bus-factor 0 :error "EOF"})))
+  (is (= "0 commits in 12 months, not tested" (summary/context {:commits 0 :bus-factor nil :tested? false}))))

@@ -3,7 +3,7 @@
 *Clognac* = **Cl**ojure + **cognac**. It tells which namespaces of a project are hard to change, and why: functions with too many conditionals, files that change all the time, code that nobody tests or that nobody left knows.
 
 > [!NOTE]
-> Work in progress. The analysis works, from the command line. The IntelliJ plugin, next to [Cursive](https://cursive-ide.com), is a first draft: it shows the unhealthy functions of the file being read, nothing about the project yet.
+> Work in progress. The analysis works, from the command line. The IntelliJ plugin, next to [Cursive](https://cursive-ide.com), is a first draft: it shows the unhealthy functions of the file being read, and what the project knows of this file.
 
 ## Try it
 
@@ -17,6 +17,8 @@ It prints the files with unhealthy functions, those that change the most first. 
 ## In IntelliJ
 
 The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. On a branch, it also tells what you changed since you left the main one: `3 unhealthy (+1 -2)` means one more unhealthy function and two fixed, and the list marks those that are new or worse. It follows the file being read, and its changes one second after the last keystroke.
+
+The last line of the tooltip is about the file in the project: `42 commits in 12 months, 1 author knows half of it, not tested`. It dates from the opening of the project.
 
 To build the plugin, with Java 17:
 

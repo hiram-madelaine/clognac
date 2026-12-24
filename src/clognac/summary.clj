@@ -32,3 +32,20 @@
     (for [{:keys [name line reasons change]} unhealthy]
       (str name ", line " line ": " (str/join ", " (map in-words reasons))
            (when change (str " (" (clojure.core/name change) ")"))))))
+
+(defn- counted [n thing]
+  (str n " " thing (when (not= 1 n) "s")))
+
+(defn context
+  "One line on what the project knows of a file, from `clognac.project/analyze`."
+  [{:keys [error commits bus-factor tested?]}]
+  (->> [(str (counted commits "commit") " in 12 months")
+        (condp = bus-factor
+          nil nil
+          0   "those who know it are gone"
+          1   "1 author knows half of it"
+          (str bus-factor " authors know half of it"))
+        ;; without its name, a file that does not parse is never found tested
+        (when-not error (if tested? "tested" "not tested"))]
+       (remove nil?)
+       (str/join ", ")))

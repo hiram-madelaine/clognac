@@ -56,6 +56,15 @@
              (update-vals by-file :tested?))))
     (is (= {:ns "a.b" :lines 2 :commits 1 :bus-factor 1}
            (select-keys (by-file "src/a/b.clj") [:ns :lines :commits :bus-factor])))
+    (testing "from a directory of the repository"
+      (is (= {:file "a/b.clj" :commits 1 :bus-factor 1}
+             (-> (into {} (map (juxt :ns identity)) (project/analyze (io/file root "src")))
+                 (get "a.b")
+                 (select-keys [:file :commits :bus-factor])))))
+    (testing "a file that was never committed"
+      (spit (io/file root "src/a/e.clj") "(ns a.e)")
+      (git root "add" ".")
+      (is (= [0 nil] (some #(when (= "a.e" (:ns %)) ((juxt :commits :bus-factor) %)) (project/analyze root)))))
     (testing "a file that does not parse does not stop the others"
       (is (string? (:error (by-file "src/a/broken.clj")))))))
 

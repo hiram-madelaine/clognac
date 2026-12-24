@@ -63,7 +63,7 @@
   "Counted back from the last commit, not from today: same commit, same figures."
   [root]
   (let [head (parse-long (str/trim (git root "log" "-1" "--format=%ct")))]
-    (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--" clojure-files)
+    (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--relative" "--" clojure-files)
                (- head year-in-seconds))))
 
 ;; ---------------------------------------------------------------- base of the branch
@@ -119,7 +119,7 @@
 
   Adds to `clognac.source/analyze`:
   - `:commits`: over the last 12 months;
-  - `:bus-factor`: see `bus-factor`;
+  - `:bus-factor`: see `bus-factor`, nil for a file that was never committed;
   - `:tested?`: a test namespace requires it, or bears its name.
 
   A file that does not parse has an `:error` instead of metrics."
@@ -134,7 +134,7 @@
           :let [{:keys [commits authors]} (files file)]]
       (-> (dissoc analysis :requires)
           (assoc :commits    (or commits 0)
-                 :bus-factor (bus-factor authors active)
+                 :bus-factor (when authors (bus-factor authors active))
                  :tested?    (contains? tested ns))))))
 
 (defn -main

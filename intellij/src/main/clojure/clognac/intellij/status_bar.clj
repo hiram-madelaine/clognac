@@ -7,6 +7,7 @@
             [com.github.ericdallo.clj4intellij.app-manager :as app]
             [com.github.ericdallo.clj4intellij.extension :refer [def-extension]])
   (:import [com.intellij.openapi Disposable]
+           [com.intellij.openapi.application ApplicationManager]
            [com.intellij.openapi.diagnostic Logger]
            [com.intellij.openapi.editor Document EditorFactory]
            [com.intellij.openapi.editor.event DocumentListener]
@@ -85,19 +86,38 @@
       (.addRequest alarm ^Runnable #(refresh! state file status-bar) (int delay)))))
 
 (defn- select!
-  "Follows the selected file. `state` holds this `:file` and its `:analysis`."
+  "Follows the selected file. `state` holds this `:file` and its `:analysis`,
+  next to the `:files` of the project."
   [^Project project alarm state ^StatusBar status-bar]
   (app/invoke-later!
    {:invoke-fn
     (fn []
       (when-not (.isDisposed project)
         (let [file (first (.getSelectedFiles (FileEditorManager/getInstance project)))]
-          (swap! state #(if (= file (:file %)) % {:file file}))
+          (swap! state #(if (= file (:file %)) % (-> % (dissoc :analysis) (assoc :file file))))
           (.updateWidget status-bar id)
           (schedule! alarm state status-bar 0))))}))
 
-(defn- tooltip [analysis]
-  (when-let [lines (seq (summary/details analysis))]
+(defn- load-project!
+  "Analyzes the project, then keeps in `state` its `:files`, `{path analysis}`.
+  To be called away from the UI thread."
+  [^Project project state ^StatusBar status-bar]
+  ;; ponytail: once per opening, so later commits and tests are not seen; listen
+  ;; to the changes of the Git repository if that matters
+  (when-let [root (.getBasePath project)]
+    (try
+      (let [files (into {} (map (juxt #(str root "/" (:file %)) identity)) (project/analyze root))]
+        (swap! state assoc :files files)
+        (app/invoke-later! {:invoke-fn #(.updateWidget status-bar id)}))
+      (catch Exception e
+        (.info logger (str "The project is not analyzed: " (ex-message e)))))))
+
+(defn- tooltip
+  "The unhealthy functions of the file, then what the project knows of it."
+  [{:keys [^VirtualFile file files analysis]}]
+  (when-let [lines (seq (concat (summary/details analysis)
+                                (when-let [known (and file (get files (.getPath file)))]
+                                  [(summary/context known)])))]
     (str "<html>" (str/join "<br>" (map #(StringUtil/escapeXmlEntities %) lines)) "</html>")))
 
 (defn- popup
@@ -140,12 +160,14 @@
                  (when (= file (:file @state))
                    (schedule! alarm state status-bar typing-delay)))))
            ^Disposable this)
-          (select)))
+          (select)
+          (.executeOnPooledThread (ApplicationManager/getApplication)
+                                  ^Runnable #(load-project! project state status-bar))))
       (dispose [_])
 
       StatusBarWidget$MultipleTextValuesPresentation
       (getSelectedValue [_] (summary/status (:analysis @state)))
-      (getTooltipText [_] (tooltip (:analysis @state)))
+      (getTooltipText [_] (tooltip @state))
       (getPopup [_] (popup project @state)))))
 
 ;; def-extension overrides every method of the interface: one that is not
