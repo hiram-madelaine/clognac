@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="intellij/src/main/resources/META-INF/pluginIcon_dark.svg">
+    <img src="intellij/src/main/resources/META-INF/pluginIcon.svg" width="160" alt="Clognac logo: a cognac glass drawn with two parentheses">
+  </picture>
+</p>
+
 # Clognac - the health of your Clojure namespaces, while you read them
 
 *Clognac* = **Cl**ojure + **cognac**. It tells which namespaces of a project are hard to change, and why: functions with too many conditionals, files that change all the time, code that nobody tests or that nobody left knows.
