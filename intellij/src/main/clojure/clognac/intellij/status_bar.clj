@@ -7,10 +7,11 @@
             [com.github.ericdallo.clj4intellij.app-manager :as app]
             [com.github.ericdallo.clj4intellij.extension :refer [def-extension]])
   (:import [com.intellij.openapi Disposable]
-           [com.intellij.openapi.application ApplicationManager]
            [com.intellij.openapi.diagnostic Logger]
-           [com.intellij.openapi.fileEditor FileDocumentManager FileDocumentManagerListener FileEditorManager
-            FileEditorManagerListener OpenFileDescriptor]
+           [com.intellij.openapi.editor Document EditorFactory]
+           [com.intellij.openapi.editor.event DocumentListener]
+           [com.intellij.openapi.fileEditor FileDocumentManager FileEditorManager FileEditorManagerListener
+            OpenFileDescriptor]
            [com.intellij.openapi.project Project]
            [com.intellij.openapi.ui.popup JBPopupFactory]
            [com.intellij.openapi.ui.popup.util BaseListPopupStep]
@@ -19,6 +20,7 @@
            [com.intellij.openapi.vfs VirtualFile]
            [com.intellij.openapi.wm StatusBar StatusBarWidget StatusBarWidget$MultipleTextValuesPresentation
             StatusBarWidgetFactory]
+           [com.intellij.util Alarm Alarm$ThreadToUse]
            [java.util List]))
 
 (set! *warn-on-reflection* true)
@@ -26,49 +28,73 @@
 ;; must be the id of the statusBarWidgetFactory in plugin.xml
 (def ^:private id "Clognac")
 
+(def ^:private typing-delay "In milliseconds." 1000)
+
 (def ^:private ^Logger logger (Logger/getInstance "clognac"))
 
 (defn- clojure-file? [^VirtualFile file]
   (contains? #{"clj" "cljs" "cljc"} (.getExtension file)))
 
 (defn- analyze
-  "The analysis of what the editor holds, saved or not, compared to the base of
-  the branch when there is one."
-  [^VirtualFile file]
-  (let [text @(app/read-action!
-               {:run-fn #(some-> (.getDocument (FileDocumentManager/getInstance) file) .getText)})]
-    (when text
-      (try
-        (let [analysis (source/analyze text)
-              base     (when (.isInLocalFileSystem file)
-                         (project/base-analysis (.getPath file)))]
-          (cond-> analysis base (source/compare-with base)))
-        (catch Exception e
-          {:error (ex-message e)})))))
+  "The analysis of the text of a file, compared to the base of the branch when
+  there is one."
+  [^VirtualFile file text]
+  (try
+    (let [analysis (source/analyze text)
+          base     (when (.isInLocalFileSystem file)
+                     (project/base-analysis (.getPath file)))]
+      (cond-> analysis base (source/compare-with base)))
+    (catch Exception e
+      {:error (ex-message e)})))
+
+(defn- keep-analysis
+  "The state with the `analysis` of `file`, unless another file is selected.
+
+  Code is often unreadable while it is typed: the last analysis that is not an
+  error stays."
+  [state file analysis]
+  (if (and (= file (:file state))
+           (or (not (:error analysis)) (nil? (:unhealthy (:analysis state)))))
+    (assoc state :analysis analysis)
+    state))
 
 (defn- refresh!
-  "Analyzes the selected file away from the UI thread, then updates the widget.
+  "Analyzes what the editor holds, saved or not, then updates the widget. To be
+  called away from the UI thread.
 
-  `state` holds the selected `:file` and its `:analysis`: one that ends once
-  another file is selected is dropped."
-  [^Project project state ^StatusBar status-bar]
+  An analysis is dropped when the text has changed meanwhile: another one is on
+  its way."
+  [state ^VirtualFile file ^StatusBar status-bar]
+  (let [[^Document document text stamp]
+        @(app/read-action!
+          {:run-fn #(when-let [document (.getDocument (FileDocumentManager/getInstance) file)]
+                      [document (.getText document) (.getModificationStamp document)])})]
+    (when document
+      (let [analysis (analyze file text)]
+        (when (= stamp (.getModificationStamp document))
+          (.debug logger (str (.getName file) " - " (summary/status analysis)))
+          (swap! state keep-analysis file analysis)
+          (app/invoke-later! {:invoke-fn #(.updateWidget status-bar id)}))))))
+
+(defn- schedule!
+  "Refreshes in `delay` milliseconds, instead of what was scheduled before."
+  [^Alarm alarm state status-bar delay]
+  (.cancelAllRequests alarm)
+  (let [file (:file @state)]
+    (when (and file (clojure-file? file))
+      (.addRequest alarm ^Runnable #(refresh! state file status-bar) (int delay)))))
+
+(defn- select!
+  "Follows the selected file. `state` holds this `:file` and its `:analysis`."
+  [^Project project alarm state ^StatusBar status-bar]
   (app/invoke-later!
    {:invoke-fn
     (fn []
       (when-not (.isDisposed project)
-        (let [^VirtualFile file (first (.getSelectedFiles (FileEditorManager/getInstance project)))
-              same-file?        #(= file (:file %))]
-          (swap! state #(if (same-file? %) % {:file file}))
+        (let [file (first (.getSelectedFiles (FileEditorManager/getInstance project)))]
+          (swap! state #(if (= file (:file %)) % {:file file}))
           (.updateWidget status-bar id)
-          (when (and file (clojure-file? file))
-            (.executeOnPooledThread
-             (ApplicationManager/getApplication)
-             ^Runnable
-             (fn []
-               (let [analysis (analyze file)]
-                 (.debug logger (str (.getName file) " - " (summary/status analysis)))
-                 (swap! state #(cond-> % (same-file? %) (assoc :analysis analysis)))
-                 (app/invoke-later! {:invoke-fn #(.updateWidget status-bar id)}))))))))}))
+          (schedule! alarm state status-bar 0))))}))
 
 (defn- tooltip [analysis]
   (when-let [lines (seq (summary/details analysis))]
@@ -78,7 +104,7 @@
   "The list of the unhealthy functions: choosing one goes to its line.
 
   nil without any, and a click does nothing. The lines are those of the last
-  analysis: what is typed since then, until it is saved, shifts them."
+  analysis: what was typed in the last second shifts them."
   [^Project project {:keys [^VirtualFile file analysis]}]
   (when-let [functions (seq (:unhealthy analysis))]
     (let [lines     (vec (summary/details analysis))
@@ -98,23 +124,23 @@
       (ID [_] id)
       (getPresentation [this] this)
       (install [this status-bar]
-        (let [refresh #(refresh! project state status-bar)
-              on-change (fn [document]
-                          (when (= (:file @state) (.getFile (FileDocumentManager/getInstance) document))
-                            (refresh)))]
+        (let [alarm  (Alarm. Alarm$ThreadToUse/POOLED_THREAD ^Disposable this)
+              select #(select! project alarm state status-bar)]
           (-> (.getMessageBus project)
               (.connect ^Disposable this)
               (.subscribe FileEditorManagerListener/FILE_EDITOR_MANAGER
                           (reify FileEditorManagerListener
-                            (selectionChanged [_ _] (refresh)))))
-          (-> (.getMessageBus (ApplicationManager/getApplication))
-              (.connect ^Disposable this)
-              (.subscribe FileDocumentManagerListener/TOPIC
-                          (reify FileDocumentManagerListener
-                            (beforeDocumentSaving [_ document] (on-change document))
-                            ;; changed on disk by another program: git, an agent...
-                            (fileContentReloaded [_ _ document] (on-change document)))))
-          (refresh)))
+                            (selectionChanged [_ _] (select)))))
+          ;; typed, or changed on disk by another program: git, an agent...
+          (.addDocumentListener
+           (.getEventMulticaster (EditorFactory/getInstance))
+           (reify DocumentListener
+             (documentChanged [_ event]
+               (when-let [file (.getFile (FileDocumentManager/getInstance) (.getDocument event))]
+                 (when (= file (:file @state))
+                   (schedule! alarm state status-bar typing-delay)))))
+           ^Disposable this)
+          (select)))
       (dispose [_])
 
       StatusBarWidget$MultipleTextValuesPresentation
