@@ -21,30 +21,70 @@
     (is (= 0 (project/bus-factor {"Ana" 10 "Eve" 90} #{"Ana"})))
     (is (= 0 (project/bus-factor nil #{"Ana"})))))
 
+(defn- directory []
+  (.toFile (Files/createTempDirectory "clognac" (make-array FileAttribute 0))))
+
+(defn- git [root & args]
+  (assert (zero? (:exit (apply shell/sh "git" (concat args [:dir root]))))))
+
+(defn- commit
+  "Commits `files`, `{path text}`."
+  [root files]
+  (doseq [[path text] files]
+    (io/make-parents (io/file root path))
+    (spit (io/file root path) text))
+  (git root "add" ".")
+  (git root "-c" "user.name=Ana" "-c" "user.email=ana@example.com" "-c" "commit.gpgsign=false" "commit" "-qm" "files"))
+
 (defn- repository
-  "A Git repository with one commit of `files`, `{path text}`."
-  [files]
-  (let [root (.toFile (Files/createTempDirectory "clognac" (make-array FileAttribute 0)))
-        git  (fn [& args] (assert (zero? (:exit (apply shell/sh "git" (concat args [:dir root]))))))]
-    (doseq [[path text] files]
-      (io/make-parents (io/file root path))
-      (spit (io/file root path) text))
+  "A Git repository with one commit of `files`, on `branch`."
+  [branch files]
+  (doto (directory)
     (git "init" "-q")
-    (git "add" ".")
-    (git "-c" "user.name=Ana" "-c" "user.email=ana@example.com" "-c" "commit.gpgsign=false" "commit" "-qm" "init")
-    root))
+    (git "symbolic-ref" "HEAD" (str "refs/heads/" branch))
+    (commit files)))
 
 (deftest analyze
-  (let [root    (repository {"src/a/b.clj"       "(ns a.b)\n(defn f [] 1)"
-                             "src/a/c.cljc"      "(ns a.c)"
-                             "src/a/d.cljs"      "(ns a.d)"
-                             "src/a/broken.clj"  "(ns a.broken"
-                             "test/a/b_test.clj" "(ns a.b-test (:require [a.c :as c]))"})
+  (let [root    (repository "main" {"src/a/b.clj"       "(ns a.b)\n(defn f [] 1)"
+                                    "src/a/c.cljc"      "(ns a.c)"
+                                    "src/a/d.cljs"      "(ns a.d)"
+                                    "src/a/broken.clj"  "(ns a.broken"
+                                    "test/a/b_test.clj" "(ns a.b-test (:require [a.c :as c]))"})
         by-file (into {} (map (juxt :file identity)) (project/analyze root))]
     (testing "tested by name, tested by require, not tested; tests are not sources"
       (is (= {"src/a/b.clj" true "src/a/c.cljc" true "src/a/d.cljs" false "src/a/broken.clj" false}
              (update-vals by-file :tested?))))
     (is (= {:ns "a.b" :lines 2 :commits 1 :bus-factor 1}
            (select-keys (by-file "src/a/b.clj") [:ns :lines :commits :bus-factor])))
+    (testing "from a directory of the repository"
+      (is (= {:file "a/b.clj" :commits 1 :bus-factor 1}
+             (-> (into {} (map (juxt :ns identity)) (project/analyze (io/file root "src")))
+                 (get "a.b")
+                 (select-keys [:file :commits :bus-factor])))))
+    (testing "a file that was never committed"
+      (spit (io/file root "src/a/e.clj") "(ns a.e)")
+      (git root "add" ".")
+      (is (= [0 nil] (some #(when (= "a.e" (:ns %)) ((juxt :commits :bus-factor) %)) (project/analyze root)))))
     (testing "a file that does not parse does not stop the others"
       (is (string? (:error (by-file "src/a/broken.clj")))))))
+
+(deftest base-analysis
+  (let [root (repository "main" {"src/a.clj" "(ns before)" "src/broken.clj" "(ns broken"})
+        base #(project/base-analysis (io/file root %))]
+    (git root "checkout" "-qb" "feature")
+    (commit root {"src/a.clj" "(ns after)" "src/added.clj" "(ns added)"})
+    (is (= "before" (:ns (base "src/a.clj"))))
+    (testing "a file the base does not have is empty there"
+      (is (= [nil []] ((juxt :ns :unhealthy) (base "src/added.clj")))))
+    (testing "nothing to compare to"
+      (is (nil? (base "src/broken.clj")))
+      (is (nil? (project/base-analysis (io/file (directory) "a.clj"))))))
+  (testing "without a main branch, the last commit"
+    (let [root (repository "trunk" {"a.clj" "(ns before)"})]
+      (commit root {"a.clj" "(ns after)"})
+      (is (= "after" (:ns (project/base-analysis (io/file root "a.clj"))))))))
+
+(deftest clognac-is-healthy
+  (is (empty? (for [{:keys [file unhealthy error]} (project/analyze ".")
+                    :when (or error (seq unhealthy))]
+                [file (or error unhealthy)]))))

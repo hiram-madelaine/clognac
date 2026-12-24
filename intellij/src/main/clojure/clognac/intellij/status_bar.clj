@@ -1,0 +1,187 @@
+(ns clognac.intellij.status-bar
+  "The health of the file being read, in the status bar."
+  (:require [clognac.project :as project]
+            [clognac.source :as source]
+            [clognac.summary :as summary]
+            [clojure.string :as str]
+            [com.github.ericdallo.clj4intellij.app-manager :as app]
+            [com.github.ericdallo.clj4intellij.extension :refer [def-extension]])
+  (:import [com.intellij.openapi Disposable]
+           [com.intellij.openapi.application ApplicationManager]
+           [com.intellij.openapi.diagnostic Logger]
+           [com.intellij.openapi.editor Document EditorFactory]
+           [com.intellij.openapi.editor.event DocumentListener]
+           [com.intellij.openapi.fileEditor FileDocumentManager FileEditorManager FileEditorManagerListener
+            OpenFileDescriptor]
+           [com.intellij.openapi.project Project]
+           [com.intellij.openapi.ui.popup JBPopupFactory]
+           [com.intellij.openapi.ui.popup.util BaseListPopupStep]
+           [com.intellij.openapi.util Disposer]
+           [com.intellij.openapi.util.text StringUtil]
+           [com.intellij.openapi.vfs VirtualFile]
+           [com.intellij.openapi.wm StatusBar StatusBarWidget StatusBarWidget$MultipleTextValuesPresentation
+            StatusBarWidgetFactory]
+           [com.intellij.util Alarm Alarm$ThreadToUse]
+           [java.util List]))
+
+(set! *warn-on-reflection* true)
+
+;; must be the id of the statusBarWidgetFactory in plugin.xml
+(def ^:private id "Clognac")
+
+(def ^:private typing-delay "In milliseconds." 1000)
+
+(def ^:private ^Logger logger (Logger/getInstance "clognac"))
+
+(defn- clojure-file? [^VirtualFile file]
+  (contains? #{"clj" "cljs" "cljc"} (.getExtension file)))
+
+(defn- analyze
+  "The analysis of the text of a file, compared to the base of the branch when
+  there is one."
+  [^VirtualFile file text]
+  (try
+    (let [analysis (source/analyze text)
+          base     (when (.isInLocalFileSystem file)
+                     (project/base-analysis (.getPath file)))]
+      (cond-> analysis base (source/compare-with base)))
+    (catch Exception e
+      {:error (ex-message e)})))
+
+(defn- keep-analysis
+  "The state with the `analysis` of `file`, unless another file is selected.
+
+  Code is often unreadable while it is typed: the last analysis that is not an
+  error stays."
+  [state file analysis]
+  (if (and (= file (:file state))
+           (or (not (:error analysis)) (nil? (:unhealthy (:analysis state)))))
+    (assoc state :analysis analysis)
+    state))
+
+(defn- refresh!
+  "Analyzes what the editor holds, saved or not, then updates the widget. To be
+  called away from the UI thread.
+
+  An analysis is dropped when the text has changed meanwhile: another one is on
+  its way."
+  [state ^VirtualFile file ^StatusBar status-bar]
+  (let [[^Document document text stamp]
+        @(app/read-action!
+          {:run-fn #(when-let [document (.getDocument (FileDocumentManager/getInstance) file)]
+                      [document (.getText document) (.getModificationStamp document)])})]
+    (when document
+      (let [analysis (analyze file text)]
+        (when (= stamp (.getModificationStamp document))
+          (.debug logger (str (.getName file) " - " (summary/status analysis)))
+          (swap! state keep-analysis file analysis)
+          (app/invoke-later! {:invoke-fn #(.updateWidget status-bar id)}))))))
+
+(defn- schedule!
+  "Refreshes in `delay` milliseconds, instead of what was scheduled before."
+  [^Alarm alarm state status-bar delay]
+  (.cancelAllRequests alarm)
+  (let [file (:file @state)]
+    (when (and file (clojure-file? file))
+      (.addRequest alarm ^Runnable #(refresh! state file status-bar) (int delay)))))
+
+(defn- select!
+  "Follows the selected file. `state` holds this `:file` and its `:analysis`,
+  next to the `:files` of the project."
+  [^Project project alarm state ^StatusBar status-bar]
+  (app/invoke-later!
+   {:invoke-fn
+    (fn []
+      (when-not (.isDisposed project)
+        (let [file (first (.getSelectedFiles (FileEditorManager/getInstance project)))]
+          (swap! state #(if (= file (:file %)) % (-> % (dissoc :analysis) (assoc :file file))))
+          (.updateWidget status-bar id)
+          (schedule! alarm state status-bar 0))))}))
+
+(defn- load-project!
+  "Analyzes the project, then keeps in `state` its `:files`, `{path analysis}`.
+  To be called away from the UI thread."
+  [^Project project state ^StatusBar status-bar]
+  ;; ponytail: once per opening, so later commits and tests are not seen; listen
+  ;; to the changes of the Git repository if that matters
+  (when-let [root (.getBasePath project)]
+    (try
+      (let [files (into {} (map (juxt #(str root "/" (:file %)) identity)) (project/analyze root))]
+        (swap! state assoc :files files)
+        (app/invoke-later! {:invoke-fn #(.updateWidget status-bar id)}))
+      (catch Exception e
+        (.info logger (str "The project is not analyzed: " (ex-message e)))))))
+
+(defn- tooltip
+  "The unhealthy functions of the file, then what the project knows of it."
+  [{:keys [^VirtualFile file files analysis]}]
+  (when-let [lines (seq (concat (summary/details analysis)
+                                (when-let [known (and file (get files (.getPath file)))]
+                                  [(summary/context known)])))]
+    (str "<html>" (str/join "<br>" (map #(StringUtil/escapeXmlEntities %) lines)) "</html>")))
+
+(defn- popup
+  "The list of the unhealthy functions: choosing one goes to its line.
+
+  nil without any, and a click does nothing. The lines are those of the last
+  analysis: what was typed in the last second shifts them."
+  [^Project project {:keys [^VirtualFile file analysis]}]
+  (when-let [functions (seq (:unhealthy analysis))]
+    (let [lines     (vec (summary/details analysis))
+          line->row (zipmap lines (map :line functions))]
+      (.createListPopup
+       (JBPopupFactory/getInstance)
+       (proxy [BaseListPopupStep] [nil ^List lines]
+         (onChosen [line _final?]
+           ;; once the popup is closed; the editor counts from 0
+           (.doFinalStep ^BaseListPopupStep this
+                         #(.navigate (OpenFileDescriptor. project file (int (dec (line->row line))) (int 0)) true))))))))
+
+(defn- widget [^Project project]
+  (let [state (atom nil)]
+    (reify
+      StatusBarWidget
+      (ID [_] id)
+      (getPresentation [this] this)
+      (install [this status-bar]
+        (let [alarm  (Alarm. Alarm$ThreadToUse/POOLED_THREAD ^Disposable this)
+              select #(select! project alarm state status-bar)]
+          (-> (.getMessageBus project)
+              (.connect ^Disposable this)
+              (.subscribe FileEditorManagerListener/FILE_EDITOR_MANAGER
+                          (reify FileEditorManagerListener
+                            (selectionChanged [_ _] (select)))))
+          ;; typed, or changed on disk by another program: git, an agent...
+          (.addDocumentListener
+           (.getEventMulticaster (EditorFactory/getInstance))
+           (reify DocumentListener
+             (documentChanged [_ event]
+               (when-let [file (.getFile (FileDocumentManager/getInstance) (.getDocument event))]
+                 (when (= file (:file @state))
+                   (schedule! alarm state status-bar typing-delay)))))
+           ^Disposable this)
+          (select)
+          (.executeOnPooledThread (ApplicationManager/getApplication)
+                                  ^Runnable #(load-project! project state status-bar))))
+      (dispose [_])
+
+      StatusBarWidget$MultipleTextValuesPresentation
+      (getSelectedValue [_] (summary/status (:analysis @state)))
+      (getTooltipText [_] (tooltip @state))
+      (getPopup [_] (popup project @state)))))
+
+;; def-extension overrides every method of the interface: one that is not
+;; defined here throws, even when the interface has a default for it
+#_{:clj-kondo/ignore [:unresolved-symbol]}
+(def-extension StatusBarFactory []
+  StatusBarWidgetFactory
+  (getId [_] id)
+  (getDisplayName [_] "Clognac")
+  (isAvailable [_ _] true)
+  (canBeEnabledOn [_ _] true)
+  (isConfigurable [_] true)
+  (isEnabledByDefault [_] true)
+  (createWidget
+    ([_ project] (widget project))
+    ([_ project _scope] (widget project)))
+  (disposeWidget [_ widget] (Disposer/dispose ^Disposable widget)))

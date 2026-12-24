@@ -20,6 +20,23 @@
 
 (def ^:private log-format "--format=@%x09%ct%x09%aN")
 
+(defn- read-line-of-log
+  "Adds a line to the history; `:author` and `:recent?` are those of its commit."
+  [since {:keys [author recent?] :as history} line]
+  (let [[added time path] (str/split line #"\t" 3)]
+    (cond
+      (= "@" added)
+      (let [recent? (>= (parse-long time) since)]
+        (cond-> (assoc history :author path :recent? recent?)
+          recent? (update :active conj path)))
+
+      path
+      (cond-> history
+        recent?            (update-in [:files path :commits] (fnil inc 0))
+        (parse-long added) (update-in [:files path :authors author] (fnil + 0) (parse-long added)))
+
+      :else history)))
+
 (defn parse-log
   "Reads `git log --numstat`, whose commits start with `@<tab>time<tab>author`.
 
@@ -27,24 +44,8 @@
     commits made after `since`, in epoch seconds, are counted;
   - `:active`: the authors of those commits."
   [log since]
-  (loop [[line & more] (str/split-lines log), author nil, recent? false, history {:files {} :active #{}}]
-    (if (nil? line)
-      history
-      (let [[added time path] (str/split line #"\t" 3)
-            commit?           (= "@" added)]
-        (cond
-          commit?
-          (let [recent? (>= (parse-long time) since)]
-            (recur more path recent? (cond-> history recent? (update :active conj path))))
-
-          path
-          (recur more author recent?
-                 (cond-> history
-                   recent?            (update-in [:files path :commits] (fnil inc 0))
-                   (parse-long added) (update-in [:files path :authors author] (fnil + 0) (parse-long added))))
-
-          :else
-          (recur more author recent? history))))))
+  (-> (reduce (partial read-line-of-log since) {:files {} :active #{}} (str/split-lines log))
+      (select-keys [:files :active])))
 
 (defn bus-factor
   "How many active authors it takes to gather half of the lines of a file.
@@ -62,8 +63,36 @@
   "Counted back from the last commit, not from today: same commit, same figures."
   [root]
   (let [head (parse-long (str/trim (git root "log" "-1" "--format=%ct")))]
-    (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--" clojure-files)
+    (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--relative" "--" clojure-files)
                (- head year-in-seconds))))
+
+;; ---------------------------------------------------------------- base of the branch
+
+(defn- try-git [root & args]
+  (try
+    (apply git root args)
+    (catch clojure.lang.ExceptionInfo _ nil)))
+
+(defn- base-commit
+  "Where the current branch left the main one, or `HEAD` without a main one."
+  [root]
+  (some-> (or (some #(try-git root "merge-base" "HEAD" %)
+                    ["origin/HEAD" "origin/main" "origin/master" "main" "master"])
+              (try-git root "rev-parse" "--verify" "HEAD"))
+          str/trim))
+
+(defn base-analysis
+  "The analysis of a file as it was at the base of the branch.
+
+  That of an empty file when it did not exist yet. nil when there is nothing to
+  compare to: no Git, no commit, or a version that does not parse."
+  [file]
+  (let [file (.getAbsoluteFile (io/file file))
+        root (.getParentFile file)]
+    (try
+      (when-let [commit (base-commit root)]
+        (source/analyze (or (try-git root "show" (str commit ":./" (.getName file))) "")))
+      (catch Exception _ nil))))
 
 ;; ---------------------------------------------------------------- tests
 
@@ -90,7 +119,7 @@
 
   Adds to `clognac.source/analyze`:
   - `:commits`: over the last 12 months;
-  - `:bus-factor`: see `bus-factor`;
+  - `:bus-factor`: see `bus-factor`, nil for a file that was never committed;
   - `:tested?`: a test namespace requires it, or bears its name.
 
   A file that does not parse has an `:error` instead of metrics."
@@ -105,7 +134,7 @@
           :let [{:keys [commits authors]} (files file)]]
       (-> (dissoc analysis :requires)
           (assoc :commits    (or commits 0)
-                 :bus-factor (bus-factor authors active)
+                 :bus-factor (when authors (bus-factor authors active))
                  :tested?    (contains? tested ns))))))
 
 (defn -main

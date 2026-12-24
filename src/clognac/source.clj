@@ -19,8 +19,12 @@
   #{"defrecord" "deftype" "extend-type" "extend-protocol" "do" ":clj" ":cljs" ":default"})
 
 (def thresholds
-  "Beyond any of these, a function is unhealthy: see `reasons`."
-  {:depth 3, :bumps 1, :lines 70, :conditions 4})
+  "Beyond any of these, a function is unhealthy: see `reasons`.
+
+  `:bump` is the levels beyond which a block of conditionals counts as a bump.
+  Two are common in healthy code: a guard in a `doseq`, a `when` around an
+  optional element of a view, a `cond->` in a `when`."
+  {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9})
 
 ;; ---------------------------------------------------------------- reading nodes
 
@@ -55,13 +59,33 @@
 
 ;; ---------------------------------------------------------------- functions
 
+(defn- ignore-marker?
+  "Is it `#_:clognac/ignore`?"
+  [n]
+  (and (= :uneval (node/tag n))
+       (some #(= ":clognac/ignore" (node/string %)) (node/children n))))
+
+(defn- children-to-check
+  "The children, without those that follow a `#_:clognac/ignore`.
+
+  Another `#_` may stand in between, such as that of clj-kondo."
+  [n]
+  (:kept (reduce (fn [{:keys [ignore?] :as state} child]
+                   (cond
+                     (ignore-marker? child)          (assoc state :ignore? true)
+                     (ignored-tags (node/tag child)) state
+                     ignore?                         (assoc state :ignore? false)
+                     :else                           (update state :kept conj child)))
+                 {:kept [] :ignore? false}
+                 (node/children n))))
+
 (defn- functions
-  "The top-level forms, and those of the `containers`."
+  "The top-level forms, and those of the `containers`, but the ignored ones."
   [n]
   (let [h (head n)]
     (cond
       (#{"ns" "comment"} h)                               nil
-      (or (containers h) (transparent-tags (node/tag n))) (mapcat functions (children n))
+      (or (containers h) (transparent-tags (node/tag n))) (mapcat functions (children-to-check n))
       h                                                   [n])))
 
 (defn- condition-trees
@@ -78,7 +102,7 @@
 
   - `:deep`: too many levels of conditionals;
   - `:bumpy`: several blocks of nested conditionals, one after the other;
-  - `:long`: many lines and many conditionals.
+  - `:long`: many lines, with such a block or many conditionals.
 
   A `def` is a table of data: only its depth counts, the bumps and the lines
   are those of entries that have nothing to do with one another."
@@ -86,7 +110,7 @@
   (let [trees (condition-trees n)
         data? (= "def" (head n))
         over? (fn [rule value] (> value (thresholds rule)))
-        bump? (fn [tree] (> (depth tree) 1))]
+        bump? (fn [tree] (over? :bump (depth tree)))]
     (cond-> []
       (over? :depth (transduce (map depth) max 0 trees))
       (conj :deep)
@@ -94,7 +118,9 @@
       (and (not data?) (over? :bumps (count (filter bump? trees))))
       (conj :bumpy)
 
-      (and (not data?) (over? :lines lines) (over? :conditions (transduce (map size) + 0 trees)))
+      (and (not data?)
+           (over? :lines lines)
+           (or (some bump? trees) (over? :conditions (transduce (map size) + 0 trees))))
       (conj :long))))
 
 (defn- function-metrics [n]
@@ -118,7 +144,7 @@
        (filter #(= :token (node/tag %)))
        (into #{} (map node/string))))
 
-;; ---------------------------------------------------------------- entry point
+;; ---------------------------------------------------------------- entry points
 
 (defn analyze
   "The metrics of the text of a Clojure file. Throws when it does not parse.
@@ -139,3 +165,26 @@
      :nesting   (nesting root)
      :longest   (when (seq code) (dissoc (apply max-key :lines code) :data? :reasons))
      :unhealthy (into [] (comp (filter (comp seq :reasons)) (map #(dissoc % :data?))) functions)}))
+
+(defn compare-with
+  "Tells what changed in an analysis since `base`, that of an older version.
+
+  - each unhealthy function has a `:change`: `:new` when it was healthy or did
+    not exist, `:worse` when it has a reason it had not, nil otherwise;
+  - `:fixed`: how many functions are no longer unhealthy, or no longer there.
+
+  Functions are matched by name, so a renamed one is both new and fixed. Those
+  that share a name, such as the methods of a multimethod, are matched in order."
+  [{:keys [unhealthy] :as analysis} base]
+  (loop [[{:keys [name reasons] :as function} & more] unhealthy
+         before   (group-by :name (:unhealthy base))
+         compared []]
+    (if function
+      (let [old    (first (before name))
+            change (cond
+                     (nil? old)                                :new
+                     (not-every? (set (:reasons old)) reasons) :worse)]
+        (recur more (update before name rest) (conj compared (assoc function :change change))))
+      (assoc analysis
+             :unhealthy compared
+             :fixed     (transduce (map count) + 0 (vals before))))))

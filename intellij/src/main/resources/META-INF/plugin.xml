@@ -1,0 +1,21 @@
+<idea-plugin require-restart="true">
+    <id>io.github.hiram-madelaine.clognac</id>
+    <name>Clognac</name>
+    <vendor url="https://github.com/hiram-madelaine/clognac">Hiram Madelaine</vendor>
+    <description><![CDATA[
+      <p>Shows the health of the Clojure namespace being read, in the status bar:
+      how many of its functions have too many conditionals, which ones and why.</p>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <statusBarWidgetFactory id="Clognac"
+                                implementation="clognac.intellij.status_bar.StatusBarFactory"/>
+    </extensions>
+
+    <applicationListeners>
+        <listener topic="com.intellij.ide.AppLifecycleListener"
+                  class="com.github.ericdallo.clj4intellij.listener.ClojureClassLoaderListener"/>
+    </applicationListeners>
+</idea-plugin>

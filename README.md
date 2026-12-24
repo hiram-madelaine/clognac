@@ -3,7 +3,7 @@
 *Clognac* = **Cl**ojure + **cognac**. It tells which namespaces of a project are hard to change, and why: functions with too many conditionals, files that change all the time, code that nobody tests or that nobody left knows.
 
 > [!NOTE]
-> Work in progress. The analysis works, from the command line. The goal is an IntelliJ plugin, next to [Cursive](https://cursive-ide.com), that shows it for the file being read.
+> Work in progress. The analysis works, from the command line. The IntelliJ plugin, next to [Cursive](https://cursive-ide.com), is a first draft: it shows the unhealthy functions of the file being read, and what the project knows of this file.
 
 ## Try it
 
@@ -13,6 +13,20 @@ clojure -M -m clognac.project path/to/a/git/repository
 ```
 
 It prints the files with unhealthy functions, those that change the most first. Nothing to configure, and the project is only read, never loaded.
+
+## In IntelliJ
+
+The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. On a branch, it also tells what you changed since you left the main one: `3 unhealthy (+1 -2)` means one more unhealthy function and two fixed, and the list marks those that are new or worse. It follows the file being read, and its changes one second after the last keystroke.
+
+The last line of the tooltip is about the file in the project: `42 commits in 12 months, 1 author knows half of it, not tested`. It dates from the opening of the project.
+
+To build the plugin, with Java 17:
+
+```shell
+cd intellij && ./gradlew buildPlugin
+```
+
+Then *Settings | Plugins | ⚙ | Install Plugin from Disk…*, pick `intellij/build/distributions/clognac-0.1.0.zip`, and restart. It needs IntelliJ 2023.3 or later; it has been tried on 2026.2 only.
 
 ## What it looks at
 
@@ -36,14 +50,17 @@ In the project (`clognac.project`):
 A function is unhealthy when it is:
 
 * `:deep`: more than 3 levels of conditionals;
-* `:bumpy`: more than one block of nested conditionals, one after the other;
-* `:long`: more than 70 lines and more than 4 conditionals.
+* `:bumpy`: more than one block with at least 3 levels of conditionals, one after the other;
+* `:long`: more than 70 lines, with such a block or more than 9 conditionals.
+
+To leave a function out, write `#_:clognac/ignore` before it, as you would with clj-kondo.
 
 The thresholds are absolute: the health of a namespace does not depend on that of the others.
 
 ## Known limits
 
 * Only the conditionals of `clojure.core` count, by their name: a macro that branches is not seen.
+* A function that returns a long table, one entry per field and a conditional in most of them, is `:long` although it is easy to read: ignore it.
 * `:tested?` says that a test loads the namespace, not that it covers it.
 * The tests are the files under a `test` directory.
 * A renamed file starts a new history.
@@ -53,6 +70,8 @@ The thresholds are absolute: the health of a namespace does not depend on that o
 ```shell
 ./test.sh
 ```
+
+Clognac is developed with Clognac: a test fails when one of its own functions is unhealthy. Fix the function, not the threshold.
 
 ## Credits
 
