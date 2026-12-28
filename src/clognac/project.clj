@@ -6,7 +6,10 @@
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.pprint :as pprint]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import [java.io ByteArrayInputStream DataInputStream]))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private year-in-seconds (* 365 24 60 60))
 (def ^:private clojure-files ["*.clj" "*.cljs" "*.cljc"])
@@ -60,12 +63,15 @@
       (or (first (keep-indexed (fn [i sum] (when (>= (* 2 sum) total) (inc i))) sums))
           0))))
 
-(defn- history
-  "Counted back from the last commit, not from today: same commit, same figures."
+(defn- a-year-ago
+  "In epoch seconds. Counted back from the last commit, not from today: same
+  commit, same figures."
   [root]
-  (let [head (parse-long (str/trim (git root "log" "-1" "--format=%ct")))]
-    (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--relative" "--" clojure-files)
-               (- head year-in-seconds))))
+  (- (parse-long (str/trim (git root "log" "-1" "--format=%ct"))) year-in-seconds))
+
+(defn- history [root]
+  (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--relative" "--" clojure-files)
+             (a-year-ago root)))
 
 ;; ---------------------------------------------------------------- base of the branch
 
@@ -138,6 +144,87 @@
                  :bus-factor (when authors (bus-factor authors active))
                  :tested?    (contains? tested ns))))))
 
+;; ---------------------------------------------------------------- trend
+
+(defn- blobs
+  "The texts of Git objects, in the same order. All at once: one call to Git per
+  file takes half a minute on a large project."
+  [root ids]
+  (let [in (-> ^bytes (git root "cat-file" "--batch" :in (str/join "\n" ids) :out-enc :bytes)
+               ByteArrayInputStream.
+               DataInputStream.)]
+    ;; for each, a line that ends with the size, the text, and an end of line
+    (mapv (fn [_]
+            (let [size (parse-long (last (str/split (.readLine in) #" ")))
+                  text (String. (.readNBytes in (int size)) "UTF-8")]
+              (.readByte in)
+              text))
+          ids)))
+
+(defn- read-change
+  "Reads a line of `git diff --raw`: the path before, the path now, and the Git
+  object before. An added file has no `:from`, a deleted one no `:to`."
+  [line]
+  (let [[info from to]      (str/split line #"\t")
+        [_ _ blob _ status] (str/split info #" ")]
+    {:from (when (not= "A" status) from)
+     :to   (when (not= "D" status) (or to from))
+     :blob blob}))
+
+(defn- changes-since
+  "The files that have changed since a commit, renames followed. `:was` is their
+  analysis then: that of an empty file when added, nil when it does not parse."
+  [root commit]
+  (let [changes (->> (apply git root "diff" "--raw" "--no-abbrev" "--find-renames" "--relative" commit "--" clojure-files)
+                     str/split-lines
+                     (remove str/blank?)
+                     (map read-change))
+        {added false existing true} (group-by (comp some? :from) changes)]
+    (into (mapv #(assoc % :was (source/analyze "")) added)
+          (pmap (fn [change text]
+                  (assoc change :was (try (source/analyze text) (catch Exception _ nil))))
+                existing
+                (blobs root (map :blob existing))))))
+
+(defn- totals [analyses]
+  {:unhealthy (transduce (map (comp count :unhealthy)) + 0 analyses)
+   :lines     (transduce (map :lines) + 0 analyses)})
+
+(defn trend
+  "Compares `analyses`, those of `analyze`, to the project 12 months before its
+  last commit.
+
+  - `:analyses`: each with its `:trend`, how many more unhealthy functions the
+    file has, nil when one of its versions does not parse, and whether it was
+    `:added?` since;
+  - `:before`, `:now`: the `:unhealthy` functions and the `:lines` of the project,
+    without these files. Those deleted since count in `:before`.
+
+  Without a commit that old, only the `:analyses`, as they were."
+  [root analyses]
+  (let [commit (str/trim (git root "rev-list" "-1" (str "--before=" (a-year-ago root)) "HEAD"))]
+    (if (str/blank? commit)
+      {:analyses analyses}
+      (let [changes  (changes-since root commit)
+            changed  (into {} (map (juxt :to identity)) changes)
+            compared (for [{:keys [file error] :as now} analyses
+                           :let [{:keys [from was]} (get changed file {:from file :was now})
+                                 was                (when-not error was)]]
+                       {:was was
+                        :now (assoc now
+                                    :added? (nil? from)
+                                    :trend  (when was (- (count (:unhealthy now)) (count (:unhealthy was)))))})
+            known    (filter :was compared)
+            sources  (into #{} (map :file) analyses)
+            gone     (for [{:keys [from to was]} changes
+                           :when (and from was (not (test-file? from)) (not (sources to)))]
+                       was)]
+        {:analyses (map :now compared)
+         :before   (totals (concat (map :was known) gone))
+         :now      (totals (map :now known))}))))
+
+;; ---------------------------------------------------------------- hotspots
+
 (defn hotspots
   "Among the analyses of a project, the files with unhealthy functions, those
   that have the most first; as many, those that change the most."
@@ -149,14 +236,16 @@
 (defn -main
   "Prints the 30 files with the most unhealthy functions, then these functions."
   [& [root]]
-  (let [analyses  (analyze (or root "."))
+  (let [root      (or root ".")
+        {:keys [analyses] :as trend} (trend root (analyze root))
         unhealthy (hotspots analyses)
         shown     (take 30 unhealthy)]
-    (pprint/print-table [:file :lines :unhealthy :commits :bus-factor :tested?]
+    (pprint/print-table [:file :lines :unhealthy :trend :commits :bus-factor :tested?]
                         (map #(update % :unhealthy count) shown))
     (println)
     (run! println (mapcat summary/places shown))
     (println (format "\n%d of %d files have unhealthy functions" (count unhealthy) (count analyses)))
+    (some-> (summary/trend trend) println)
     (doseq [{:keys [file error]} (filter :error analyses)]
       (println "not analyzed:" file "-" error))
     (shutdown-agents)))

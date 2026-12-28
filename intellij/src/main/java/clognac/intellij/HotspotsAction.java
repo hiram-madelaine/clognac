@@ -1,29 +1,21 @@
 package clognac.intellij;
 
-import clojure.java.api.Clojure;
-import clojure.lang.Util;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.wm.ToolWindow;
+import com.intellij.openapi.wm.ToolWindowManager;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * The entry of the Tools menu, for {@code clognac.intellij.hotspots}.
+ * The entry of the Tools menu, which opens {@link HotspotsToolWindow}.
  *
  * <p>In Java because gen-class overrides every method that is not final in the
  * IDE we compile against: the later ones, where AnAction has more final methods,
  * refuse to load such a class.
  */
 public final class HotspotsAction extends DumbAwareAction {
-
-    static {
-        try {
-            // with the class loader of the plugin, as gen-class does
-            Util.loadWithClass("/clognac/intellij/hotspots", HotspotsAction.class);
-        } catch (Exception e) {
-            throw new ExceptionInInitializerError(e);
-        }
-    }
 
     @Override
     public @NotNull ActionUpdateThread getActionUpdateThread() {
@@ -37,6 +29,11 @@ public final class HotspotsAction extends DumbAwareAction {
 
     @Override
     public void actionPerformed(@NotNull AnActionEvent event) {
-        Clojure.var("clognac.intellij.hotspots", "show!").invoke(event.getProject());
+        Project project = event.getProject();
+        ToolWindow toolWindow =
+            project == null ? null : ToolWindowManager.getInstance(project).getToolWindow(HotspotsToolWindow.ID);
+        if (toolWindow != null) {
+            toolWindow.activate(null);
+        }
     }
 }
