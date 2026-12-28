@@ -92,6 +92,46 @@
       (commit root {"a.clj" "(ns after)"})
       (is (= "after" (:ns (project/base-analysis (io/file root "a.clj"))))))))
 
+(defn- commit-in-2020 [root files]
+  (shell/with-sh-env (assoc (into {} (System/getenv)) "GIT_COMMITTER_DATE" "2020-01-01T00:00:00Z")
+    (commit root files)))
+
+(deftest trend
+  (let [;; one name per file: Git takes a file for another, renamed, when they look alike
+        deep   #(str "(defn " % " [] (when a (when b (when c (when d 1)))))")
+        moved  (str "(ns moved)\n(def é \"à\")\n" (deep "moved"))
+        root   (directory)
+        trend  #(project/trend % (project/analyze %))
+        trends #(into {} (map (juxt :file :trend)) (:analyses %))]
+    (git root "init" "-q")
+    (commit-in-2020 root {"src/worse.clj"     "(ns worse)"
+                          "src/better.clj"    (str "(ns better)\n" (deep "better"))
+                          "src/same.clj"      (str "(ns same)\n" (deep "same"))
+                          "src/moved.clj"     moved
+                          "src/deleted.clj"   (str "(ns deleted)\n" (deep "deleted") "\n" (deep "deleted-too"))
+                          "src/repaired.clj"  "(ns repaired"
+                          "src/broken.clj"    (str "(ns broken)\n" (deep "broken"))
+                          "test/gone_test.clj" (str "(ns gone-test)\n" (deep "gone-test"))})
+    (testing "a project younger than a year"
+      (is (= [:analyses] (keys (trend root))))
+      (is (every? nil? (vals (trends (trend root))))))
+    (git root "rm" "-q" "src/deleted.clj" "test/gone_test.clj")
+    (git root "mv" "src/moved.clj" "src/elsewhere.clj")
+    (commit root {"src/worse.clj"    (str "(ns worse)\n" (deep "worse") "\n" (deep "worst"))
+                  "src/better.clj"   "(ns better)"
+                  "src/repaired.clj" (str "(ns repaired)\n" (deep "repaired"))
+                  "src/broken.clj"   "(ns broken"
+                  "src/added.clj"    (str "(ns added)\n" (deep "added"))})
+    (is (= {"src/worse.clj" 2, "src/better.clj" -1, "src/same.clj" 0, "src/elsewhere.clj" 0, "src/added.clj" 1
+            "src/repaired.clj" nil, "src/broken.clj" nil}
+           (trends (trend root))))
+    (is (= ["src/added.clj"] (map :file (filter :added? (:analyses (trend root))))))
+    (testing "the deleted file counts, not the test nor those that do not parse"
+      (is (= {:before {:unhealthy 5 :lines 11} :now {:unhealthy 5 :lines 11}}
+             (select-keys (trend root) [:before :now]))))
+    (testing "from a directory of the repository"
+      (is (= 2 (get (trends (trend (io/file root "src"))) "worse.clj"))))))
+
 (deftest clognac-is-healthy
   (is (empty? (for [{:keys [file unhealthy error]} (project/analyze ".")
                     :when (or error (seq unhealthy))]

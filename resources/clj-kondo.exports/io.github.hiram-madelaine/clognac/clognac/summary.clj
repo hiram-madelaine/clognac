@@ -41,9 +41,34 @@
 (defn- counted [n thing]
   (str n " " thing (when (not= 1 n) "s")))
 
+(defn- file-trend [{:keys [trend added?]}]
+  (cond
+    added?        "less than a year old"
+    (nil? trend)  nil
+    (pos? trend)  (str trend " more unhealthy than a year ago")
+    (neg? trend)  (str (- trend) " fewer unhealthy than a year ago")))
+
+(defn- growth
+  "` (+88%)`, blank from nothing."
+  [before now]
+  (if (pos? before)
+    (format " (%+.0f%%)" (* 100.0 (/ (- now before) before)))
+    ""))
+
+(defn trend
+  "One line on the last 12 months, from `clognac.project/trend`. nil when the
+  project is younger. The lines tell a decline from a project that grows."
+  [{:keys [before now]}]
+  (when before
+    (str (counted (:unhealthy now) "unhealthy function") ", " (:unhealthy before) " a year ago"
+         (growth (:unhealthy before) (:unhealthy now))
+         "; " (counted (:lines now) "line") ", " (:lines before) " a year ago"
+         (growth (:lines before) (:lines now)))))
+
 (defn context
-  "One line on what the project knows of a file, from `clognac.project/analyze`."
-  [{:keys [error commits bus-factor tested?]}]
+  "One line on what the project knows of a file, from `clognac.project/analyze`,
+  and `clognac.project/trend` when it is known."
+  [{:keys [error commits bus-factor tested?] :as analysis}]
   (->> [(str (counted commits "commit") " in 12 months")
         (condp = bus-factor
           nil nil
@@ -51,7 +76,8 @@
           1   "1 author knows half of it"
           (str bus-factor " authors know half of it"))
         ;; without its name, a file that does not parse is never found tested
-        (when-not error (if tested? "tested" "not tested"))]
+        (when-not error (if tested? "tested" "not tested"))
+        (file-trend analysis)]
        (remove nil?)
        (str/join ", ")))
 

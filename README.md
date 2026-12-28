@@ -26,7 +26,14 @@ src/a/foo.clj:42: parse-order: too deep, bumpy
 src/a/foo.clj:118: total: tangled condition
 ```
 
-Both stop at 30 files. Nothing to configure, and the project is only read, never loaded.
+Both stop at 30 files. The last lines are about the whole project, and tell whether it declines or only grows:
+
+```text
+12 of 80 files have unhealthy functions
+31 unhealthy functions, 20 a year ago (+55%); 9100 lines, 7000 a year ago (+30%)
+```
+
+Nothing to configure, and the project is only read, never loaded.
 
 ## In IntelliJ
 
@@ -85,6 +92,7 @@ In the project (`clognac.project`):
 | `:commits` | commits over the last 12 months |
 | `:bus-factor` | how many active authors gather half of the lines, 0 when the knowledge is gone |
 | `:tested?` | a test namespace requires it, or bears its name followed by `-test` |
+| `:trend` | how many more unhealthy functions than 12 months before the last commit, all of them for a new file |
 
 A function is unhealthy when it is:
 
@@ -105,7 +113,8 @@ The thresholds are absolute: the health of a namespace does not depend on that o
 * The clj-kondo hook only sees what `def`, `defn`, `defn-`, `defmacro`, `defmethod`, `deftest`, `defrecord`, `deftype`, `extend-type` and `extend-protocol` define. For a macro of yours, add it to the `:hooks` of your configuration, with `clognac.kondo/check`.
 * `:tested?` says that a test loads the namespace, not that it covers it.
 * The tests are the files under a `test` directory.
-* A renamed file starts a new history.
+* A renamed file starts a new history. `:trend` follows it, as long as Git recognizes it.
+* `:trend` counts the unhealthy functions: one that gets worse, or is replaced by another, does not change it. It is blank when the project is younger than a year, or when a version of the file does not parse.
 
 ## Development
 
