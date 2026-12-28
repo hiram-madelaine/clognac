@@ -46,6 +46,27 @@ cd intellij && ./gradlew buildPlugin
 
 Then *Settings | Plugins | ⚙ | Install Plugin from Disk…*, pick `intellij/build/distributions/clognac-0.1.0.zip`, and restart. It needs IntelliJ 2023.3 or later; it has been tried on 2026.2 only.
 
+## With clj-kondo
+
+The rules on the functions also run as a [clj-kondo](https://github.com/clj-kondo/clj-kondo) hook, so wherever clj-kondo does: editors, clojure-lsp, CI. Add Clognac to the `deps.edn` of the project, with a commit of `master`:
+
+```clojure
+:aliases {:clognac {:extra-deps {io.github.hiram-madelaine/clognac {:git/sha "..."}}}}
+```
+
+then copy its configuration, once:
+
+```shell
+mkdir -p .clj-kondo
+clj-kondo --lint "$(clojure -A:clognac -Spath)" --copy-configs --skip-lint
+```
+
+```text
+src/a/foo.clj:42:7: warning: parse-order: too deep, bumpy
+```
+
+To leave a function out, write `#_{:clj-kondo/ignore [:clognac/unhealthy]}` before it: the hook does not see `#_:clognac/ignore`. Set the level of `:clognac/unhealthy` under `:linters`, as for any other.
+
 ## What it looks at
 
 In the file (`clognac.source`):
@@ -81,6 +102,7 @@ The thresholds are absolute: the health of a namespace does not depend on that o
 * Only the conditionals of `clojure.core` count, by their name: a macro that branches is not seen.
 * `:tangled` looks at the tests of `if`, `when`, `while`, `cond`, `cond->` and their variants, not at the `:when` of a `for` or a `doseq`.
 * Some tables are not recognized, and their function is `:long` although it is easy to read: nested vectors, such as routes, and a map in a vector after a name, `[row {...}]`, which looks like a component and its props. Ignore them.
+* The clj-kondo hook only sees what `def`, `defn`, `defn-`, `defmacro`, `defmethod`, `deftest`, `defrecord`, `deftype`, `extend-type` and `extend-protocol` define. For a macro of yours, add it to the `:hooks` of your configuration, with `clognac.kondo/check`.
 * `:tested?` says that a test loads the namespace, not that it covers it.
 * The tests are the files under a `test` directory.
 * A renamed file starts a new history.
@@ -89,6 +111,12 @@ The thresholds are absolute: the health of a namespace does not depend on that o
 
 ```shell
 ./test.sh
+```
+
+The clj-kondo hook has its own copy of `source.clj` and `summary.clj`: after a change to one of them, a test fails until it is copied again:
+
+```shell
+cp src/clognac/{source,summary}.clj resources/clj-kondo.exports/io.github.hiram-madelaine/clognac/clognac/
 ```
 
 Clognac is developed with Clognac: a test fails when one of its own functions is unhealthy. Fix the function, not the threshold.

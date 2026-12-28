@@ -1,0 +1,301 @@
+(ns clognac.source
+  "Quality rules that read one source file, with absolute thresholds.
+
+  Nothing here knows about Git, the rest of the project or an editor."
+  (:require [clojure.string :as str]
+            [rewrite-clj.node :as node]
+            [rewrite-clj.parser :as parser]))
+
+(def conditionals
+  "Heads of the forms that branch or loop."
+  #{"if" "if-not" "if-let" "if-some" "when" "when-not" "when-let" "when-some" "when-first"
+    "cond" "condp" "case" "cond->" "cond->>" "for" "doseq" "loop" "while" "dotimes" "catch"})
+
+(def containers
+  "Heads of the forms whose elements are functions of their own.
+
+  - the methods of a type or a protocol;
+  - the branches of a reader conditional, `(:clj ... :cljs ...)`."
+  #{"defrecord" "deftype" "extend-type" "extend-protocol" "do" ":clj" ":cljs" ":default"})
+
+(def thresholds
+  "Beyond any of these, a function is unhealthy: see `reasons`.
+
+  `:bump` is the levels beyond which a block of conditionals counts as a bump.
+  Two are common in healthy code: a guard in a `doseq`, a `when` around an
+  optional element of a view, a `cond->` in a `when`.
+
+  `:operators` and `:operator-levels` are both to be passed by the same test:
+  a flat `(and a b c d)` reads well, whatever its length.
+
+  `:entries` is not about health: beyond it, a map or a call is a table."
+  {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9, :operators 2, :operator-levels 1, :entries 14})
+
+(defn- over? [rule value] (> value (thresholds rule)))
+
+;; ---------------------------------------------------------------- reading nodes
+
+(def ^:private ignored-tags #{:whitespace :newline :comma :comment :uneval})
+(def ^:private collection-tags #{:list :fn :vector :map :set})
+(def ^:private transparent-tags #{:forms :reader-macro :meta})
+
+(defn- children [n]
+  (when (node/inner? n)
+    (remove (comp ignored-tags node/tag) (node/children n))))
+
+(defn- head
+  "The text of the first element of a list, nil for any other node."
+  [n]
+  (when (#{:list :fn} (node/tag n))
+    (some-> (first (children n)) node/string)))
+
+(defn- without-meta [n]
+  (if (= :meta (node/tag n)) (recur (last (children n))) n))
+
+(defn label
+  "What a form defines, `f` in `(defn f [])`, or its head: `(read [this])`."
+  [n]
+  (let [named (some-> (second (children n)) without-meta)]
+    (if (and named (= :token (node/tag named)))
+      (node/string named)
+      (head n))))
+
+(defn- nesting [n]
+  (+ (if (collection-tags (node/tag n)) 1 0)
+     (transduce (map nesting) max 0 (children n))))
+
+;; ---------------------------------------------------------------- functions
+
+(defn- ignore-marker?
+  "Is it `#_:clognac/ignore`?"
+  [n]
+  (and (= :uneval (node/tag n))
+       (some #(= ":clognac/ignore" (node/string %)) (node/children n))))
+
+(defn- children-to-check
+  "The children, without those that follow a `#_:clognac/ignore`.
+
+  Another `#_` may stand in between, such as that of clj-kondo."
+  [n]
+  (:kept (reduce (fn [{:keys [ignore?] :as state} child]
+                   (cond
+                     (ignore-marker? child)          (assoc state :ignore? true)
+                     (ignored-tags (node/tag child)) state
+                     ignore?                         (assoc state :ignore? false)
+                     :else                           (update state :kept conj child)))
+                 {:kept [] :ignore? false}
+                 (node/children n))))
+
+(defn functions
+  "The top-level forms, and those of the `containers`, but the ignored ones."
+  [n]
+  (let [h (head n)]
+    (cond
+      (#{"ns" "comment"} h)                               nil
+      (or (containers h) (transparent-tags (node/tag n))) (mapcat functions (children-to-check n))
+      h                                                   [n])))
+
+(defn- condition-trees
+  "The conditionals of a form, each one as the vector of those nested in it.
+  Those of `left-out`, a form within this one, do not count."
+  ([n] (condition-trees n nil))
+  ([n left-out]
+   (let [nested (mapcat #(when-not (identical? left-out %) (condition-trees % left-out)) (children n))]
+     (if (conditionals (head n)) [(vec nested)] nested))))
+
+(defn- depth [tree] (inc (transduce (map depth) max 0 tree)))
+(defn- size [tree] (inc (transduce (map size) + 0 tree)))
+(defn- bump? [tree] (over? :bump (depth tree)))
+
+(defn- height
+  "How many lines a form spans."
+  [n]
+  (let [{:keys [row end-row]} (meta n)]
+    (inc (- end-row row))))
+
+(defn- statements?
+  "Does a list run its elements one after the other? `do`, and what starts with
+  a vector: `let`, `fn`, `with-open`..."
+  [n]
+  (or (#{"do" "try" "fn"} (head n))
+      (some->> (second (children n)) node/tag (= :vector))))
+
+(defn- table?
+  "Is it a map or a call with many entries? They are read one at a time."
+  [n]
+  (case (node/tag n)
+    :map  (over? :entries (quot (count (children n)) 2))
+    :list (and (over? :entries (dec (count (children n))))
+               (not (conditionals (head n)))
+               (not (statements? n)))
+    false))
+
+(defn- parts
+  "The children, but those of the bindings instead of the bindings of a `let`."
+  [n]
+  (let [[_ bindings & body] (children n)]
+    (if (and bindings (re-find #"(let|loop)$" (or (head n) "")))
+      (concat (children bindings) body)
+      (children n))))
+
+(defn- tables
+  "The tables within a form.
+
+  The props of a component, `[view {...}]`, are not one: a view is read as a whole."
+  [n]
+  (let [component? (and (= :vector (node/tag n))
+                        (some->> (first (children n)) node/tag (= :token)))
+        props?     (fn [part] (and component? (= :map (node/tag part))))]
+    (mapcat (fn [part]
+              (cond->> (tables part)
+                (and (table? part) (not (props? part))) (cons part)))
+            (parts n))))
+
+(defn- too-long?
+  "Has a form many lines, with a bump or many conditionals?
+
+  Not when a table takes half of the lines, unless one of its entries is long, or
+  the form without it."
+  [n]
+  (let [exceeds? (fn [lines trees]
+                   (and (over? :lines lines)
+                        (or (some bump? trees) (over? :conditions (transduce (map size) + 0 trees)))))
+        excuse?  (fn [table]
+                   (and (>= (* 2 (height table)) (height n))
+                        (not (exceeds? (- (height n) (height table)) (condition-trees n table)))
+                        (not-any? too-long? (children table))))]
+    (and (exceeds? (height n) (condition-trees n))
+         (not-any? excuse? (tables n)))))
+
+(def ^:private tests-among
+  "By head of a branch, what picks its tests among the forms that follow."
+  (merge (zipmap ["if" "if-not" "if-let" "if-some" "when" "when-not" "when-let" "when-some" "while"]
+                 (repeat #(take 1 %)))
+         {"cond"    #(take-nth 2 %)
+          "cond->"  #(take-nth 2 (rest %))
+          "cond->>" #(take-nth 2 (rest %))}))
+
+(defn- branch-tests
+  "The tests of all the branches of a form."
+  [n]
+  (let [nested (mapcat branch-tests (children n))]
+    (if-let [pick (tests-among (head n))]
+      (concat (pick (rest (children n))) nested)
+      nested)))
+
+(def ^:private logical #{"and" "or"})
+
+(defn- operands
+  "The children, but the anonymous functions: the predicate given to `some` or
+  `every?` is about one element, and is read on its own."
+  [n]
+  (remove #(or (= :fn (node/tag %)) (= "fn" (head %))) (children n)))
+
+(defn- operators
+  "How many `and` and `or` an infix language would need: 2 for `(and a b c)`.
+
+  A conditional within a test is one more thing to work out: it counts as one."
+  [n]
+  (let [h (head n)]
+    (transduce (map operators) +
+               (cond
+                 (logical h)      (max 0 (- (count (children n)) 2))
+                 (conditionals h) 1
+                 :else            0)
+               (operands n))))
+
+(defn- operator-levels [n]
+  (+ (if (logical (head n)) 1 0)
+     (transduce (map operator-levels) max 0 (operands n))))
+
+(defn reasons
+  "Why a function is unhealthy, after Adam Tornhill's \"bumpy road\".
+
+  - `:deep`: too many levels of conditionals;
+  - `:bumpy`: several blocks of nested conditionals, one after the other;
+  - `:long`: many lines, with such a block or many conditionals, a table aside;
+  - `:tangled`: a branch whose test nests `and` and `or`.
+
+  A `def` is a table of data: its bumps and its lines do not count, they are
+  those of entries that have nothing to do with one another."
+  [n]
+  (let [trees    (condition-trees n)
+        data?    (= "def" (head n))
+        tangled? (fn [test] (and (over? :operators (operators test))
+                                 (over? :operator-levels (operator-levels test))))]
+    (cond-> []
+      (over? :depth (transduce (map depth) max 0 trees))
+      (conj :deep)
+
+      (and (not data?) (over? :bumps (count (filter bump? trees))))
+      (conj :bumpy)
+
+      (and (not data?) (too-long? n))
+      (conj :long)
+
+      (some tangled? (branch-tests n))
+      (conj :tangled))))
+
+(defn- function-metrics [n]
+  {:name (label n), :line (:row (meta n)), :lines (height n), :data? (= "def" (head n)), :reasons (reasons n)})
+
+;; ---------------------------------------------------------------- the ns form
+
+(defn- ns-form [root]
+  (first (filter #(= "ns" (head %)) (children root))))
+
+(defn- requires
+  "Every symbol of the `:require` clauses, aliases and refers included.
+
+  Enough to know whether a namespace is among them, reader conditionals or not."
+  [form]
+  (->> (children form)
+       (filter #(#{":require" ":require-macros" ":use"} (head %)))
+       (mapcat #(tree-seq node/inner? children %))
+       (filter #(= :token (node/tag %)))
+       (into #{} (map node/string))))
+
+;; ---------------------------------------------------------------- entry points
+
+(defn analyze
+  "The metrics of the text of a Clojure file. Throws when it does not parse.
+
+  - `:ns`, `:requires`: its name, and the symbols it requires;
+  - `:lines`: lines that are not blank;
+  - `:nesting`: deepest nesting of `(`, `[` and `{`;
+  - `:longest`: its longest function, `{:name :line :lines}`;
+  - `:unhealthy`: its unhealthy functions, `{:name :line :lines :reasons}`."
+  [text]
+  (let [root      (parser/parse-string-all text)
+        form      (ns-form root)
+        functions (map function-metrics (functions root))
+        code      (remove :data? functions)]
+    {:ns        (some-> form label)
+     :requires  (some-> form requires)
+     :lines     (count (remove str/blank? (str/split-lines text)))
+     :nesting   (nesting root)
+     :longest   (when (seq code) (dissoc (apply max-key :lines code) :data? :reasons))
+     :unhealthy (into [] (comp (filter (comp seq :reasons)) (map #(dissoc % :data?))) functions)}))
+
+(defn compare-with
+  "Tells what changed in an analysis since `base`, that of an older version.
+
+  - each unhealthy function has a `:change`: `:new` when it was healthy or did
+    not exist, `:worse` when it has a reason it had not, nil otherwise;
+  - `:fixed`: how many functions are no longer unhealthy, or no longer there.
+
+  Functions are matched by name, so a renamed one is both new and fixed. Those
+  that share a name, such as the methods of a multimethod, are matched in order."
+  [{:keys [unhealthy] :as analysis} base]
+  (loop [[{:keys [name reasons] :as function} & more] unhealthy
+         before   (group-by :name (:unhealthy base))
+         compared []]
+    (if function
+      (let [old    (first (before name))
+            change (cond
+                     (nil? old)                                :new
+                     (not-every? (set (:reasons old)) reasons) :worse)]
+        (recur more (update before name rest) (conj compared (assoc function :change change))))
+      (assoc analysis
+             :unhealthy compared
+             :fixed     (transduce (map count) + 0 (vals before))))))
