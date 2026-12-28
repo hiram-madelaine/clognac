@@ -44,6 +44,10 @@
       (is (= [] (reasons "(if (or a (and b c)) 1 2)"))))
     (testing "a conditional in the test counts as an operator"
       (is (= [:tangled] (reasons "(if (or false (or (< n 10) (pos? (when (even? n) (dec n))))) n (inc n))"))))
+    (testing "an anonymous function in the test is read on its own"
+      (doseq [f ["#(and (p %) (q %))" "(fn [x] (and (p x) (q x)))"]]
+        (is (= [] (reasons "(if (or a b (some " f " xs)) 1 2)")) f)
+        (is (= [:tangled] (reasons "(if (or a (and b c (some " f " xs))) 1 2)")) f)))
     (testing "outside of a test"
       (is (= [] (reasons tangled "(if a " tangled " 2) (cond a " tangled ") (cond-> " tangled " a inc)"))))
     (testing "in a def too"

@@ -118,6 +118,12 @@
 
 (def ^:private logical #{"and" "or"})
 
+(defn- operands
+  "The children, but the anonymous functions: the predicate given to `some` or
+  `every?` is about one element, and is read on its own."
+  [n]
+  (remove #(or (= :fn (node/tag %)) (= "fn" (head %))) (children n)))
+
 (defn- operators
   "How many `and` and `or` an infix language would need: 2 for `(and a b c)`.
 
@@ -129,11 +135,11 @@
                  (logical h)      (max 0 (- (count (children n)) 2))
                  (conditionals h) 1
                  :else            0)
-               (children n))))
+               (operands n))))
 
 (defn- operator-levels [n]
   (+ (if (logical (head n)) 1 0)
-     (transduce (map operator-levels) max 0 (children n))))
+     (transduce (map operator-levels) max 0 (operands n))))
 
 (defn- reasons
   "Why a function is unhealthy, after Adam Tornhill's \"bumpy road\".
