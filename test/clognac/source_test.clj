@@ -33,6 +33,30 @@
   (testing "an anonymous function counts in the one that holds it"
     (is (= [["f" 1 [:bumpy]]] (unhealthy "(defn f [] #" bump " " bump ")")))))
 
+(deftest long-tables
+  (let [entry     "(when a\n1\n2\n3\n4)"
+        row       (fn [n] (str/join "\n" (repeat n (str ":k " entry))))
+        rows      (row 15)
+        values    (str/join "\n" (repeat 15 entry))
+        too-long? (fn [& code] (= [["f" 1 [:long]]] (unhealthy "(defn f [] " (apply str code) ")")))]
+    (testing "a map, wherever it is, or a call"
+      (doseq [table [["{" rows "}"] ["(let [t {" rows "}] t)"] ["#:a{" rows "}"] ["(merge " values ")"]]]
+        (is (not (apply too-long? table)) (first table))))
+    (testing "too few entries"
+      (is (too-long? "{" (str/join "\n" (repeat 14 ":k (when a\n1\n2\n3\n4\n5)")) "}")))
+    (testing "the props of a component"
+      (is (too-long? "[view {" rows "}]"))
+      (is (too-long? "(let [x 1] [:f> view {" rows "}])")))
+    (testing "statements, one after the other"
+      (doseq [open ["(do " "(let [x 1] " "(fn [x] " "(try "]]
+        (is (too-long? open values ")") open))
+      (is (too-long? values)))
+    (testing "an entry, or what is around the table, is long on its own"
+      (is (too-long? "{" rows " :k (f " (long-body 10) ")}"))
+      (is (too-long? "{" (row 30) "}" (long-body 10))))
+    (testing "code being typed"
+      (is (too-long? "(let) [] () " (long-body 10))))))
+
 (deftest tangled-conditions
   (let [reasons (fn [& code] (mapcat last (unhealthy "(defn f [] " (apply str code) ")")))
         tangled "(or a (and b c d))"]

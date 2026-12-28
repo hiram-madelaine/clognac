@@ -60,7 +60,7 @@ A function is unhealthy when it is:
 
 * `:deep`: more than 3 levels of conditionals;
 * `:bumpy`: more than one block with at least 3 levels of conditionals, one after the other;
-* `:long`: more than 70 lines, with such a block or more than 9 conditionals;
+* `:long`: more than 70 lines, with such a block or more than 9 conditionals. A table is read one entry at a time: when a map or a call of at least 15 entries takes half of the function, each entry is judged alone, and so is the function without the table;
 * `:tangled`: a branch whose test has more than 2 logical operators, with an `and` or an `or` inside another. `(and a b c)` has 2, and a conditional in the test counts as one. What is inside an anonymous function, such as the predicate of a `some`, does not count. Give the condition a name.
 
 To leave a function out, write `#_:clognac/ignore` before it, as you would with clj-kondo.
@@ -71,7 +71,7 @@ The thresholds are absolute: the health of a namespace does not depend on that o
 
 * Only the conditionals of `clojure.core` count, by their name: a macro that branches is not seen.
 * `:tangled` looks at the tests of `if`, `when`, `while`, `cond`, `cond->` and their variants, not at the `:when` of a `for` or a `doseq`.
-* A function that returns a long table, one entry per field and a conditional in most of them, is `:long` although it is easy to read: ignore it.
+* Some tables are not recognized, and their function is `:long` although it is easy to read: nested vectors, such as routes, and a map in a vector after a name, `[row {...}]`, which looks like a component and its props. Ignore them.
 * `:tested?` says that a test loads the namespace, not that it covers it.
 * The tests are the files under a `test` directory.
 * A renamed file starts a new history.

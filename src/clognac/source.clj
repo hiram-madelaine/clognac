@@ -26,8 +26,12 @@
   optional element of a view, a `cond->` in a `when`.
 
   `:operators` and `:operator-levels` are both to be passed by the same test:
-  a flat `(and a b c d)` reads well, whatever its length."
-  {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9, :operators 2, :operator-levels 1})
+  a flat `(and a b c d)` reads well, whatever its length.
+
+  `:entries` is not about health: beyond it, a map or a call is a table."
+  {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9, :operators 2, :operator-levels 1, :entries 14})
+
+(defn- over? [rule value] (> value (thresholds rule)))
 
 ;; ---------------------------------------------------------------- reading nodes
 
@@ -92,13 +96,76 @@
       h                                                   [n])))
 
 (defn- condition-trees
-  "The conditionals of a form, each one as the vector of those nested in it."
-  [n]
-  (let [nested (mapcat condition-trees (children n))]
-    (if (conditionals (head n)) [(vec nested)] nested)))
+  "The conditionals of a form, each one as the vector of those nested in it.
+  Those of `left-out`, a form within this one, do not count."
+  ([n] (condition-trees n nil))
+  ([n left-out]
+   (let [nested (mapcat #(when-not (identical? left-out %) (condition-trees % left-out)) (children n))]
+     (if (conditionals (head n)) [(vec nested)] nested))))
 
 (defn- depth [tree] (inc (transduce (map depth) max 0 tree)))
 (defn- size [tree] (inc (transduce (map size) + 0 tree)))
+(defn- bump? [tree] (over? :bump (depth tree)))
+
+(defn- height
+  "How many lines a form spans."
+  [n]
+  (let [{:keys [row end-row]} (meta n)]
+    (inc (- end-row row))))
+
+(defn- statements?
+  "Does a list run its elements one after the other? `do`, and what starts with
+  a vector: `let`, `fn`, `with-open`..."
+  [n]
+  (or (#{"do" "try" "fn"} (head n))
+      (some->> (second (children n)) node/tag (= :vector))))
+
+(defn- table?
+  "Is it a map or a call with many entries? They are read one at a time."
+  [n]
+  (case (node/tag n)
+    :map  (over? :entries (quot (count (children n)) 2))
+    :list (and (over? :entries (dec (count (children n))))
+               (not (conditionals (head n)))
+               (not (statements? n)))
+    false))
+
+(defn- parts
+  "The children, but those of the bindings instead of the bindings of a `let`."
+  [n]
+  (let [[_ bindings & body] (children n)]
+    (if (and bindings (re-find #"(let|loop)$" (or (head n) "")))
+      (concat (children bindings) body)
+      (children n))))
+
+(defn- tables
+  "The tables within a form.
+
+  The props of a component, `[view {...}]`, are not one: a view is read as a whole."
+  [n]
+  (let [component? (and (= :vector (node/tag n))
+                        (some->> (first (children n)) node/tag (= :token)))
+        props?     (fn [part] (and component? (= :map (node/tag part))))]
+    (mapcat (fn [part]
+              (cond->> (tables part)
+                (and (table? part) (not (props? part))) (cons part)))
+            (parts n))))
+
+(defn- too-long?
+  "Has a form many lines, with a bump or many conditionals?
+
+  Not when a table takes half of the lines, unless one of its entries is long, or
+  the form without it."
+  [n]
+  (let [exceeds? (fn [lines trees]
+                   (and (over? :lines lines)
+                        (or (some bump? trees) (over? :conditions (transduce (map size) + 0 trees)))))
+        excuse?  (fn [table]
+                   (and (>= (* 2 (height table)) (height n))
+                        (not (exceeds? (- (height n) (height table)) (condition-trees n table)))
+                        (not-any? too-long? (children table))))]
+    (and (exceeds? (height n) (condition-trees n))
+         (not-any? excuse? (tables n)))))
 
 (def ^:private tests-among
   "By head of a branch, what picks its tests among the forms that follow."
@@ -146,17 +213,14 @@
 
   - `:deep`: too many levels of conditionals;
   - `:bumpy`: several blocks of nested conditionals, one after the other;
-  - `:long`: many lines, with such a block or many conditionals;
+  - `:long`: many lines, with such a block or many conditionals, a table aside;
   - `:tangled`: a branch whose test nests `and` and `or`.
 
   A `def` is a table of data: its bumps and its lines do not count, they are
   those of entries that have nothing to do with one another."
-  [n lines]
+  [n]
   (let [trees    (condition-trees n)
         data?    (= "def" (head n))
-        over?    (fn [rule value] (> value (thresholds rule)))
-        bump?    (fn [tree] (over? :bump (depth tree)))
-        complex? (or (some bump? trees) (over? :conditions (transduce (map size) + 0 trees)))
         tangled? (fn [test] (and (over? :operators (operators test))
                                  (over? :operator-levels (operator-levels test))))]
     (cond-> []
@@ -166,16 +230,14 @@
       (and (not data?) (over? :bumps (count (filter bump? trees))))
       (conj :bumpy)
 
-      (and (not data?) (over? :lines lines) complex?)
+      (and (not data?) (too-long? n))
       (conj :long)
 
       (some tangled? (branch-tests n))
       (conj :tangled))))
 
 (defn- function-metrics [n]
-  (let [{:keys [row end-row]} (meta n)
-        lines (inc (- end-row row))]
-    {:name (label n), :line row, :lines lines, :data? (= "def" (head n)), :reasons (reasons n lines)}))
+  {:name (label n), :line (:row (meta n)), :lines (height n), :data? (= "def" (head n)), :reasons (reasons n)})
 
 ;; ---------------------------------------------------------------- the ns form
 
