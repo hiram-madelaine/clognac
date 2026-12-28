@@ -137,13 +137,19 @@
                  :bus-factor (when authors (bus-factor authors active))
                  :tested?    (contains? tested ns))))))
 
+(defn hotspots
+  "Among the analyses of a project, the files with unhealthy functions, those
+  that have the most first; as many, those that change the most."
+  [analyses]
+  (->> analyses
+       (filter (comp seq :unhealthy))
+       (sort-by (juxt (comp - count :unhealthy) (comp - :commits)))))
+
 (defn -main
-  "Prints the 30 files with unhealthy functions that change the most."
+  "Prints the 30 files with the most unhealthy functions."
   [& [root]]
   (let [analyses (analyze (or root "."))
-        rows     (for [{:keys [unhealthy] :as analysis} (sort-by (comp - :commits) analyses)
-                       :when (seq unhealthy)]
-                   (assoc analysis :unhealthy (count unhealthy)))]
+        rows     (map #(update % :unhealthy count) (hotspots analyses))]
     (pprint/print-table [:file :lines :unhealthy :commits :bus-factor :tested?] (take 30 rows))
     (println (format "\n%d of %d files have unhealthy functions" (count rows) (count analyses)))
     (doseq [{:keys [file error]} (filter :error analyses)]

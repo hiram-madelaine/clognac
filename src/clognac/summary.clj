@@ -49,3 +49,8 @@
         (when-not error (if tested? "tested" "not tested"))]
        (remove nil?)
        (str/join ", ")))
+
+(defn hotspot
+  "One line for a file among those of `clognac.project/hotspots`."
+  [{:keys [file unhealthy commits]}]
+  (str file " - " (count unhealthy) " unhealthy, " (counted commits "commit") " in 12 months"))

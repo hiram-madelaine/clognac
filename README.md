@@ -19,13 +19,15 @@ git clone https://github.com/hiram-madelaine/clognac.git && cd clognac
 clojure -M -m clognac.project path/to/a/git/repository
 ```
 
-It prints the files with unhealthy functions, those that change the most first. Nothing to configure, and the project is only read, never loaded.
+It prints the files with unhealthy functions, those that have the most first, then those that change the most. Nothing to configure, and the project is only read, never loaded.
 
 ## In IntelliJ
 
 The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. On a branch, it also tells what you changed since you left the main one: `3 unhealthy (+1 -2)` means one more unhealthy function and two fixed, and the list marks those that are new or worse. It follows the file being read, and its changes one second after the last keystroke.
 
 The last line of the tooltip is about the file in the project: `42 commits in 12 months, 1 author knows half of it, not tested`. It dates from the opening of the project.
+
+*Tools | Clognac: Hotspots* lists the files of the project with unhealthy functions, those that have the most first, then those that change the most; choosing one goes to its first unhealthy function. The project is analyzed each time, on what is saved.
 
 To build the plugin, with Java 17:
 
