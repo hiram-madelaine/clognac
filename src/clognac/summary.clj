@@ -47,7 +47,7 @@
   (->> [(str (counted commits "commit") " in 12 months")
         (condp = bus-factor
           nil nil
-          0   "those who know it are gone"
+          0   "most of those who know it are gone"
           1   "1 author knows half of it"
           (str bus-factor " authors know half of it"))
         ;; without its name, a file that does not parse is never found tested
