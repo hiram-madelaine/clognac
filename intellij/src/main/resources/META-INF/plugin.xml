@@ -13,13 +13,17 @@
     <extensions defaultExtensionNs="com.intellij">
         <statusBarWidgetFactory id="Clognac"
                                 implementation="clognac.intellij.status_bar.StatusBarFactory"/>
+        <toolWindow id="Clognac"
+                    factoryClass="clognac.intellij.HotspotsToolWindow"
+                    anchor="left"
+                    icon="/icons/toolWindow.svg"/>
     </extensions>
 
     <actions>
         <action id="Clognac.Hotspots"
                 class="clognac.intellij.HotspotsAction"
                 text="Clognac: Hotspots"
-                description="List the files with unhealthy functions, those that have the most first">
+                description="Open the files with unhealthy functions, those that have the most first">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
     </actions>

@@ -2,7 +2,8 @@
   "An analysis in words, short enough for a status bar and its tooltip."
   (:require [clojure.string :as str]))
 
-(def ^:private in-words
+(def in-words
+  "The reasons of `clognac.source/reasons`."
   {:deep "too deep", :bumpy "bumpy", :long "too long", :tangled "tangled condition"})
 
 (defn- changes
@@ -87,8 +88,3 @@
   [{:keys [file unhealthy]}]
   (for [{:keys [name line] :as function} unhealthy]
     (str file ":" line ": " name ": " (why function))))
-
-(defn hotspot
-  "One line for a file among those of `clognac.project/hotspots`."
-  [{:keys [file unhealthy commits]}]
-  (str file " - " (count unhealthy) " unhealthy, " (counted commits "commit") " in 12 months"))

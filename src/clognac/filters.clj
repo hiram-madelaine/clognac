@@ -1,0 +1,85 @@
+(ns clognac.filters
+  "What narrows down the hotspots of a project.
+
+  Each filter keeps those that have one value. What is chosen is a map,
+  `{id value}`, without the filters that are not used: false and nil are values."
+  (:require [clognac.project :as project]
+            [clognac.summary :as summary]))
+
+(defn- with-reason
+  "The hotspots, as if the only unhealthy functions were those with this reason."
+  [reason hotspots]
+  (project/hotspots (map (fn [hotspot]
+                           (update hotspot :unhealthy (partial filterv #(some #{reason} (:reasons %)))))
+                         hotspots)))
+
+(defn- about-files
+  "How a filter reads and compares `metric`, which a file has only one of."
+  [metric]
+  {:values (comp vector metric)
+   :narrow (fn [value hotspots] (filter #(= value (metric %)) hotspots))})
+
+(defn- authors [bus-factor]
+  (get {nil "never committed", 0 "mostly gone", 1 "1 author"}
+       bus-factor
+       (str bus-factor " authors")))
+
+(defn- direction
+  "Where a file goes since a year ago, nil when it is not known. One that did not
+  exist is not getting worse, it is `:added`."
+  [{:keys [trend added?]}]
+  (cond
+    added?        :added
+    (nil? trend)  nil
+    (pos? trend)  :worse
+    (neg? trend)  :better
+    :else         :same))
+
+(def filters
+  "In the order to show them.
+
+  - `:label`, `:help`: its name, and what it is about when that is not enough;
+  - `:values`: those of a hotspot, one per function or one for the file;
+  - `:narrow`: keeps the hotspots with a value;
+  - `:words`: a value in words."
+  [{:id     :violation
+    :label  "Violation"
+    :values (comp (partial mapcat :reasons) :unhealthy)
+    :narrow with-reason
+    :words  summary/in-words}
+   (assoc (about-files :tested?)
+          :id    :tests
+          :label "Tests"
+          :words {true "tested", false "not tested"})
+   (assoc (about-files :bus-factor)
+          :id    :authors
+          :label "Authors"
+          :help  "How many active authors know half of the file"
+          :words authors)
+   (assoc (about-files direction)
+          :id    :trend
+          :label "Trend"
+          :help  "Whether the file has more unhealthy functions than a year ago"
+          :words {nil "trend unknown", :worse "getting worse", :same "unchanged", :better "getting better"
+                  :added "less than a year old"})])
+
+(defn narrow
+  "The hotspots that have all that is chosen."
+  [chosen hotspots]
+  (reduce (fn [kept {:keys [id narrow]}]
+            (if (contains? chosen id) (narrow (chosen id) kept) kept))
+          hotspots
+          filters))
+
+(defn options
+  "The values to choose from, `{:text :value}`, with how many functions or files
+  have each among those that the other filters keep."
+  [{:keys [id values words]} chosen hotspots]
+  (for [[value n] (sort-by key (frequencies (mapcat values (narrow (dissoc chosen id) hotspots))))]
+    {:text (str (words value) " (" n ")"), :value value}))
+
+(defn in-words
+  "What is chosen in a filter, nil when it is not used."
+  [{:keys [id words]} chosen]
+  (when (contains? chosen id)
+    (words (chosen id))))

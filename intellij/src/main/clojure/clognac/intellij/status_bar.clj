@@ -134,9 +134,9 @@
   analysis: what was typed in the last second shifts them."
   [project {:keys [file analysis]}]
   (when-let [functions (seq (:unhealthy analysis))]
-    (popup/places project nil (map (fn [text {:keys [line]}] {:text text, :file file, :line line})
-                                   (summary/details analysis)
-                                   functions))))
+    (popup/places project (map (fn [text {:keys [line]}] {:text text, :file file, :line line})
+                               (summary/details analysis)
+                               functions))))
 
 (defn- widget [^Project project]
   (let [state (atom nil)]

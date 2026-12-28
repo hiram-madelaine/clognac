@@ -46,7 +46,3 @@
          (summary/places {:file "src/a.clj" :unhealthy [{:name "f" :line 2 :reasons [:deep :bumpy]}
                                                         {:name "g" :line 9 :reasons [:tangled]}]})))
   (is (empty? (summary/places {:file "src/a.clj" :unhealthy []}))))
-
-(deftest hotspot
-  (is (= "src/a.clj - 2 unhealthy, 1 commit in 12 months"
-         (summary/hotspot {:file "src/a.clj" :unhealthy [{:name "f"} {:name "g"}] :commits 1}))))
