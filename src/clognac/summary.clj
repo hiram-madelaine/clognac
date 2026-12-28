@@ -55,6 +55,13 @@
        (remove nil?)
        (str/join ", ")))
 
+(defn places
+  "One line per unhealthy function of a file, `file:line: name: why`, as linters
+  do: terminals and editors make a link of it."
+  [{:keys [file unhealthy]}]
+  (for [{:keys [name line] :as function} unhealthy]
+    (str file ":" line ": " name ": " (why function))))
+
 (defn hotspot
   "One line for a file among those of `clognac.project/hotspots`."
   [{:keys [file unhealthy commits]}]

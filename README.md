@@ -19,7 +19,14 @@ git clone https://github.com/hiram-madelaine/clognac.git && cd clognac
 clojure -M -m clognac.project path/to/a/git/repository
 ```
 
-It prints the files with unhealthy functions, those that have the most first, then those that change the most. Nothing to configure, and the project is only read, never loaded.
+It prints the files with unhealthy functions, those that have the most first, then those that change the most. Under this table, each of these functions has its line, with the reasons:
+
+```text
+src/a/foo.clj:42: parse-order: too deep, bumpy
+src/a/foo.clj:118: total: tangled condition
+```
+
+Both stop at 30 files. Nothing to configure, and the project is only read, never loaded.
 
 ## In IntelliJ
 

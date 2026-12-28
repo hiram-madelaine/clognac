@@ -2,6 +2,7 @@
   "Quality of the namespaces of a Git repository: `clognac.source`, plus what
   only the project knows - who changes a file, how often, and who tests it."
   (:require [clognac.source :as source]
+            [clognac.summary :as summary]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.pprint :as pprint]
@@ -146,12 +147,16 @@
        (sort-by (juxt (comp - count :unhealthy) (comp - :commits)))))
 
 (defn -main
-  "Prints the 30 files with the most unhealthy functions."
+  "Prints the 30 files with the most unhealthy functions, then these functions."
   [& [root]]
-  (let [analyses (analyze (or root "."))
-        rows     (map #(update % :unhealthy count) (hotspots analyses))]
-    (pprint/print-table [:file :lines :unhealthy :commits :bus-factor :tested?] (take 30 rows))
-    (println (format "\n%d of %d files have unhealthy functions" (count rows) (count analyses)))
+  (let [analyses  (analyze (or root "."))
+        unhealthy (hotspots analyses)
+        shown     (take 30 unhealthy)]
+    (pprint/print-table [:file :lines :unhealthy :commits :bus-factor :tested?]
+                        (map #(update % :unhealthy count) shown))
+    (println)
+    (run! println (mapcat summary/places shown))
+    (println (format "\n%d of %d files have unhealthy functions" (count unhealthy) (count analyses)))
     (doseq [{:keys [file error]} (filter :error analyses)]
       (println "not analyzed:" file "-" error))
     (shutdown-agents)))
