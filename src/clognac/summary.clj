@@ -3,7 +3,7 @@
   (:require [clojure.string :as str]))
 
 (def ^:private in-words
-  {:deep "too deep", :bumpy "bumpy", :long "too long"})
+  {:deep "too deep", :bumpy "bumpy", :long "too long", :tangled "tangled condition"})
 
 (defn- changes
   "` (+1 -2)`: one more unhealthy function, two fixed. Blank without a change."

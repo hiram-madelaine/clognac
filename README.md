@@ -58,7 +58,8 @@ A function is unhealthy when it is:
 
 * `:deep`: more than 3 levels of conditionals;
 * `:bumpy`: more than one block with at least 3 levels of conditionals, one after the other;
-* `:long`: more than 70 lines, with such a block or more than 9 conditionals.
+* `:long`: more than 70 lines, with such a block or more than 9 conditionals;
+* `:tangled`: a branch whose test has more than 2 logical operators, with an `and` or an `or` inside another. `(and a b c)` has 2, and a conditional in the test counts as one. Give the condition a name.
 
 To leave a function out, write `#_:clognac/ignore` before it, as you would with clj-kondo.
 
@@ -67,6 +68,7 @@ The thresholds are absolute: the health of a namespace does not depend on that o
 ## Known limits
 
 * Only the conditionals of `clojure.core` count, by their name: a macro that branches is not seen.
+* `:tangled` looks at the tests of `if`, `when`, `while`, `cond`, `cond->` and their variants, not at the `:when` of a `for` or a `doseq`.
 * A function that returns a long table, one entry per field and a conditional in most of them, is `:long` although it is easy to read: ignore it.
 * `:tested?` says that a test loads the namespace, not that it covers it.
 * The tests are the files under a `test` directory.

@@ -23,8 +23,11 @@
 
   `:bump` is the levels beyond which a block of conditionals counts as a bump.
   Two are common in healthy code: a guard in a `doseq`, a `when` around an
-  optional element of a view, a `cond->` in a `when`."
-  {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9})
+  optional element of a view, a `cond->` in a `when`.
+
+  `:operators` and `:operator-levels` are both to be passed by the same test:
+  a flat `(and a b c d)` reads well, whatever its length."
+  {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9, :operators 2, :operator-levels 1})
 
 ;; ---------------------------------------------------------------- reading nodes
 
@@ -97,20 +100,59 @@
 (defn- depth [tree] (inc (transduce (map depth) max 0 tree)))
 (defn- size [tree] (inc (transduce (map size) + 0 tree)))
 
+(def ^:private tests-among
+  "By head of a branch, what picks its tests among the forms that follow."
+  (merge (zipmap ["if" "if-not" "if-let" "if-some" "when" "when-not" "when-let" "when-some" "while"]
+                 (repeat #(take 1 %)))
+         {"cond"    #(take-nth 2 %)
+          "cond->"  #(take-nth 2 (rest %))
+          "cond->>" #(take-nth 2 (rest %))}))
+
+(defn- branch-tests
+  "The tests of all the branches of a form."
+  [n]
+  (let [nested (mapcat branch-tests (children n))]
+    (if-let [pick (tests-among (head n))]
+      (concat (pick (rest (children n))) nested)
+      nested)))
+
+(def ^:private logical #{"and" "or"})
+
+(defn- operators
+  "How many `and` and `or` an infix language would need: 2 for `(and a b c)`.
+
+  A conditional within a test is one more thing to work out: it counts as one."
+  [n]
+  (let [h (head n)]
+    (transduce (map operators) +
+               (cond
+                 (logical h)      (max 0 (- (count (children n)) 2))
+                 (conditionals h) 1
+                 :else            0)
+               (children n))))
+
+(defn- operator-levels [n]
+  (+ (if (logical (head n)) 1 0)
+     (transduce (map operator-levels) max 0 (children n))))
+
 (defn- reasons
   "Why a function is unhealthy, after Adam Tornhill's \"bumpy road\".
 
   - `:deep`: too many levels of conditionals;
   - `:bumpy`: several blocks of nested conditionals, one after the other;
-  - `:long`: many lines, with such a block or many conditionals.
+  - `:long`: many lines, with such a block or many conditionals;
+  - `:tangled`: a branch whose test nests `and` and `or`.
 
-  A `def` is a table of data: only its depth counts, the bumps and the lines
-  are those of entries that have nothing to do with one another."
+  A `def` is a table of data: its bumps and its lines do not count, they are
+  those of entries that have nothing to do with one another."
   [n lines]
-  (let [trees (condition-trees n)
-        data? (= "def" (head n))
-        over? (fn [rule value] (> value (thresholds rule)))
-        bump? (fn [tree] (over? :bump (depth tree)))]
+  (let [trees    (condition-trees n)
+        data?    (= "def" (head n))
+        over?    (fn [rule value] (> value (thresholds rule)))
+        bump?    (fn [tree] (over? :bump (depth tree)))
+        complex? (or (some bump? trees) (over? :conditions (transduce (map size) + 0 trees)))
+        tangled? (fn [test] (and (over? :operators (operators test))
+                                 (over? :operator-levels (operator-levels test))))]
     (cond-> []
       (over? :depth (transduce (map depth) max 0 trees))
       (conj :deep)
@@ -118,10 +160,11 @@
       (and (not data?) (over? :bumps (count (filter bump? trees))))
       (conj :bumpy)
 
-      (and (not data?)
-           (over? :lines lines)
-           (or (some bump? trees) (over? :conditions (transduce (map size) + 0 trees))))
-      (conj :long))))
+      (and (not data?) (over? :lines lines) complex?)
+      (conj :long)
+
+      (some tangled? (branch-tests n))
+      (conj :tangled))))
 
 (defn- function-metrics [n]
   (let [{:keys [row end-row]} (meta n)

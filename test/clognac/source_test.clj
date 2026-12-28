@@ -33,6 +33,22 @@
   (testing "an anonymous function counts in the one that holds it"
     (is (= [["f" 1 [:bumpy]]] (unhealthy "(defn f [] #" bump " " bump ")")))))
 
+(deftest tangled-conditions
+  (let [reasons (fn [& code] (mapcat last (unhealthy "(defn f [] " (apply str code) ")")))
+        tangled "(or a (and b c d))"]
+    (testing "the test of any branch"
+      (doseq [branch [["(if " " 1 2)"] ["(when-let [x " "] x)"] ["(cond a 1 " " 2)"] ["(cond-> x " " inc)"]]]
+        (is (= [:tangled] (reasons (first branch) tangled (second branch))) (first branch))))
+    (testing "flat, or short"
+      (is (= [] (reasons "(if (and a b c d e) 1 2)")))
+      (is (= [] (reasons "(if (or a (and b c)) 1 2)"))))
+    (testing "a conditional in the test counts as an operator"
+      (is (= [:tangled] (reasons "(if (or false (or (< n 10) (pos? (when (even? n) (dec n))))) n (inc n))"))))
+    (testing "outside of a test"
+      (is (= [] (reasons tangled "(if a " tangled " 2) (cond a " tangled ") (cond-> " tangled " a inc)"))))
+    (testing "in a def too"
+      (is (= [["t" 1 [:tangled]]] (unhealthy "(def t {:a (if " tangled " 1 2)})"))))))
+
 (deftest functions-in-containers
   (testing "each method stands for itself"
     (is (= [] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " bump ")\n (store [_] " bump "))")))
