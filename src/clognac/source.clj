@@ -52,7 +52,7 @@
 (defn- without-meta [n]
   (if (= :meta (node/tag n)) (recur (last (children n))) n))
 
-(defn- label
+(defn label
   "What a form defines, `f` in `(defn f [])`, or its head: `(read [this])`."
   [n]
   (let [named (some-> (second (children n)) without-meta)]
@@ -86,7 +86,7 @@
                  {:kept [] :ignore? false}
                  (node/children n))))
 
-(defn- functions
+(defn functions
   "The top-level forms, and those of the `containers`, but the ignored ones."
   [n]
   (let [h (head n)]
@@ -208,7 +208,7 @@
   (+ (if (logical (head n)) 1 0)
      (transduce (map operator-levels) max 0 (operands n))))
 
-(defn- reasons
+(defn reasons
   "Why a function is unhealthy, after Adam Tornhill's \"bumpy road\".
 
   - `:deep`: too many levels of conditionals;

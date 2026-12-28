@@ -1,0 +1,21 @@
+{:linters {:clognac/unhealthy {:level :warning}}
+ :hooks   {:analyze-call {clojure.core/def clognac.kondo/check
+                          clojure.core/defn clognac.kondo/check
+                          clojure.core/defn- clognac.kondo/check
+                          clojure.core/defmacro clognac.kondo/check
+                          clojure.core/defmethod clognac.kondo/check
+                          clojure.core/defrecord clognac.kondo/check
+                          clojure.core/deftype clognac.kondo/check
+                          clojure.core/extend-type clognac.kondo/check
+                          clojure.core/extend-protocol clognac.kondo/check
+                          cljs.core/def clognac.kondo/check
+                          cljs.core/defn clognac.kondo/check
+                          cljs.core/defn- clognac.kondo/check
+                          cljs.core/defmacro clognac.kondo/check
+                          cljs.core/defmethod clognac.kondo/check
+                          cljs.core/defrecord clognac.kondo/check
+                          cljs.core/deftype clognac.kondo/check
+                          cljs.core/extend-type clognac.kondo/check
+                          cljs.core/extend-protocol clognac.kondo/check
+                          clojure.test/deftest clognac.kondo/check
+                          cljs.test/deftest clognac.kondo/check}}}
