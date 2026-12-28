@@ -1,6 +1,7 @@
 (ns clognac.intellij.status-bar
   "The health of the file being read, in the status bar."
-  (:require [clognac.project :as project]
+  (:require [clognac.intellij.popup :as popup]
+            [clognac.project :as project]
             [clognac.source :as source]
             [clognac.summary :as summary]
             [clojure.string :as str]
@@ -11,18 +12,14 @@
            [com.intellij.openapi.diagnostic Logger]
            [com.intellij.openapi.editor Document EditorFactory]
            [com.intellij.openapi.editor.event DocumentListener]
-           [com.intellij.openapi.fileEditor FileDocumentManager FileEditorManager FileEditorManagerListener
-            OpenFileDescriptor]
+           [com.intellij.openapi.fileEditor FileDocumentManager FileEditorManager FileEditorManagerListener]
            [com.intellij.openapi.project Project]
-           [com.intellij.openapi.ui.popup JBPopupFactory]
-           [com.intellij.openapi.ui.popup.util BaseListPopupStep]
            [com.intellij.openapi.util Disposer]
            [com.intellij.openapi.util.text StringUtil]
            [com.intellij.openapi.vfs VirtualFile]
            [com.intellij.openapi.wm StatusBar StatusBarWidget StatusBarWidget$MultipleTextValuesPresentation
             StatusBarWidgetFactory]
-           [com.intellij.util Alarm Alarm$ThreadToUse]
-           [java.util List]))
+           [com.intellij.util Alarm Alarm$ThreadToUse]))
 
 (set! *warn-on-reflection* true)
 
@@ -120,22 +117,16 @@
                                   [(summary/context known)])))]
     (str "<html>" (str/join "<br>" (map #(StringUtil/escapeXmlEntities %) lines)) "</html>")))
 
-(defn- popup
+(defn- unhealthy-functions
   "The list of the unhealthy functions: choosing one goes to its line.
 
   nil without any, and a click does nothing. The lines are those of the last
   analysis: what was typed in the last second shifts them."
-  [^Project project {:keys [^VirtualFile file analysis]}]
+  [project {:keys [file analysis]}]
   (when-let [functions (seq (:unhealthy analysis))]
-    (let [lines     (vec (summary/details analysis))
-          line->row (zipmap lines (map :line functions))]
-      (.createListPopup
-       (JBPopupFactory/getInstance)
-       (proxy [BaseListPopupStep] [nil ^List lines]
-         (onChosen [line _final?]
-           ;; once the popup is closed; the editor counts from 0
-           (.doFinalStep ^BaseListPopupStep this
-                         #(.navigate (OpenFileDescriptor. project file (int (dec (line->row line))) (int 0)) true))))))))
+    (popup/places project nil (map (fn [text {:keys [line]}] {:text text, :file file, :line line})
+                                   (summary/details analysis)
+                                   functions))))
 
 (defn- widget [^Project project]
   (let [state (atom nil)]
@@ -168,7 +159,7 @@
       StatusBarWidget$MultipleTextValuesPresentation
       (getSelectedValue [_] (summary/status (:analysis @state)))
       (getTooltipText [_] (tooltip @state))
-      (getPopup [_] (popup project @state)))))
+      (getPopup [_] (unhealthy-functions project @state)))))
 
 ;; def-extension overrides every method of the interface: one that is not
 ;; defined here throws, even when the interface has a default for it

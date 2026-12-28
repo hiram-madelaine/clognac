@@ -25,3 +25,7 @@
   (is (= "0 commits in 12 months, those who know it are gone"
          (summary/context {:commits 0 :bus-factor 0 :error "EOF"})))
   (is (= "0 commits in 12 months, not tested" (summary/context {:commits 0 :bus-factor nil :tested? false}))))
+
+(deftest hotspot
+  (is (= "src/a.clj - 2 unhealthy, 1 commit in 12 months"
+         (summary/hotspot {:file "src/a.clj" :unhealthy [{:name "f"} {:name "g"}] :commits 1}))))

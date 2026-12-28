@@ -21,6 +21,14 @@
     (is (= 0 (project/bus-factor {"Ana" 10 "Eve" 90} #{"Ana"})))
     (is (= 0 (project/bus-factor nil #{"Ana"})))))
 
+(deftest hotspots
+  (is (= ["worst" "often" "seldom"]
+         (map :file (project/hotspots [{:file "seldom" :commits 1 :unhealthy [{:name "f"}]}
+                                       {:file "healthy" :commits 9 :unhealthy []}
+                                       {:file "broken" :commits 9 :error "EOF"}
+                                       {:file "worst" :commits 0 :unhealthy [{:name "h"} {:name "i"}]}
+                                       {:file "often" :commits 5 :unhealthy [{:name "g"}]}])))))
+
 (defn- directory []
   (.toFile (Files/createTempDirectory "clognac" (make-array FileAttribute 0))))
 

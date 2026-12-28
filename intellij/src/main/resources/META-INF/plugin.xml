@@ -14,6 +14,15 @@
                                 implementation="clognac.intellij.status_bar.StatusBarFactory"/>
     </extensions>
 
+    <actions>
+        <action id="Clognac.Hotspots"
+                class="clognac.intellij.HotspotsAction"
+                text="Clognac: Hotspots"
+                description="List the files with unhealthy functions, those that have the most first">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+    </actions>
+
     <applicationListeners>
         <listener topic="com.intellij.ide.AppLifecycleListener"
                   class="com.github.ericdallo.clj4intellij.listener.ClojureClassLoaderListener"/>
