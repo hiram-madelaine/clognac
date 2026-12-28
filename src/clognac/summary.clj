@@ -24,14 +24,19 @@
     (empty? unhealthy) (str "Clognac: healthy" (changes analysis))
     :else              (str "Clognac: " (count unhealthy) " unhealthy" (changes analysis))))
 
+(defn why
+  "Why a function is unhealthy, and whether that is `(new)` or `(worse)`."
+  [{:keys [reasons change]}]
+  (str (str/join ", " (map in-words reasons))
+       (when change (str " (" (name change) ")"))))
+
 (defn details
   "The lines that explain `status`: one per unhealthy function."
   [{:keys [error unhealthy]}]
   (if error
     [error]
-    (for [{:keys [name line reasons change]} unhealthy]
-      (str name ", line " line ": " (str/join ", " (map in-words reasons))
-           (when change (str " (" (clojure.core/name change) ")"))))))
+    (for [{:keys [name line] :as function} unhealthy]
+      (str name ", line " line ": " (why function)))))
 
 (defn- counted [n thing]
   (str n " " thing (when (not= 1 n) "s")))

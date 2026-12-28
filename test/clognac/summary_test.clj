@@ -9,7 +9,8 @@
     (is (= ["f, line 2: too deep, bumpy"] (summary/details analysis)))
     (let [compared (source/compare-with analysis {:unhealthy [{:name "g" :reasons [:deep]}]})]
       (is (= "Clognac: 1 unhealthy (+1 -1)" (summary/status compared)))
-      (is (= ["f, line 2: too deep, bumpy (new)"] (summary/details compared)))))
+      (is (= ["f, line 2: too deep, bumpy (new)"] (summary/details compared)))
+      (is (= "too deep, bumpy (new)" (summary/why (first (:unhealthy compared)))))))
   (is (= "Clognac: healthy (-2)" (summary/status {:unhealthy [] :fixed 2})))
   (is (= "Clognac: healthy" (summary/status (source/analyze "(ns a)"))))
   (is (= "Clognac: unreadable" (summary/status {:error "EOF"})))
