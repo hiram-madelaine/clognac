@@ -1,6 +1,7 @@
 (ns clognac.intellij.status-bar
-  "The health of the file being read, in the status bar."
-  (:require [clognac.intellij.popup :as popup]
+  "The health of the file being read, in the status bar and in the gutter."
+  (:require [clognac.intellij.gutter :as gutter]
+            [clognac.intellij.popup :as popup]
             [clognac.project :as project]
             [clognac.source :as source]
             [clognac.summary :as summary]
@@ -56,13 +57,22 @@
     (assoc state :analysis analysis)
     state))
 
+(defn- show!
+  "Updates the widget and the gutter, which keeps its icons while the code is
+  unreadable. To be called from the UI thread."
+  [^Project project document analysis ^StatusBar status-bar]
+  (when-not (.isDisposed project)
+    (.updateWidget status-bar id)
+    (when-not (:error analysis)
+      (gutter/mark! project document (:unhealthy analysis)))))
+
 (defn- refresh!
-  "Analyzes what the editor holds, saved or not, then updates the widget. To be
-  called away from the UI thread.
+  "Analyzes what the editor holds, saved or not, then shows it. To be called away
+  from the UI thread.
 
   An analysis is dropped when the text has changed meanwhile: another one is on
   its way."
-  [state ^VirtualFile file ^StatusBar status-bar]
+  [project state ^VirtualFile file status-bar]
   (let [[^Document document text stamp]
         @(app/read-action!
           {:run-fn #(when-let [document (.getDocument (FileDocumentManager/getInstance) file)]
@@ -72,15 +82,15 @@
         (when (= stamp (.getModificationStamp document))
           (.debug logger (str (.getName file) " - " (summary/status analysis)))
           (swap! state keep-analysis file analysis)
-          (app/invoke-later! {:invoke-fn #(.updateWidget status-bar id)}))))))
+          (app/invoke-later! {:invoke-fn #(show! project document analysis status-bar)}))))))
 
 (defn- schedule!
   "Refreshes in `delay` milliseconds, instead of what was scheduled before."
-  [^Alarm alarm state status-bar delay]
+  [project ^Alarm alarm state status-bar delay]
   (.cancelAllRequests alarm)
   (let [file (:file @state)]
     (when (and file (clojure-file? file))
-      (.addRequest alarm ^Runnable #(refresh! state file status-bar) (int delay)))))
+      (.addRequest alarm ^Runnable #(refresh! project state file status-bar) (int delay)))))
 
 (defn- select!
   "Follows the selected file. `state` holds this `:file` and its `:analysis`,
@@ -93,7 +103,7 @@
         (let [file (first (.getSelectedFiles (FileEditorManager/getInstance project)))]
           (swap! state #(if (= file (:file %)) % (-> % (dissoc :analysis) (assoc :file file))))
           (.updateWidget status-bar id)
-          (schedule! alarm state status-bar 0))))}))
+          (schedule! project alarm state status-bar 0))))}))
 
 (defn- load-project!
   "Analyzes the project, then keeps in `state` its `:files`, `{path analysis}`.
@@ -149,7 +159,7 @@
              (documentChanged [_ event]
                (when-let [file (.getFile (FileDocumentManager/getInstance) (.getDocument event))]
                  (when (= file (:file @state))
-                   (schedule! alarm state status-bar typing-delay)))))
+                   (schedule! project alarm state status-bar typing-delay)))))
            ^Disposable this)
           (select)
           (.executeOnPooledThread (ApplicationManager/getApplication)

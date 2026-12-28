@@ -3,8 +3,9 @@
     <name>Clognac</name>
     <vendor url="https://github.com/hiram-madelaine/clognac">Hiram Madelaine</vendor>
     <description><![CDATA[
-      <p>Shows the health of the Clojure namespace being read, in the status bar:
-      how many of its functions have too many conditionals, which ones and why.</p>
+      <p>Shows the health of the Clojure namespace being read, in the status bar
+      and in the gutter: how many of its functions have too many conditionals,
+      which ones and why.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
