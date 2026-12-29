@@ -72,28 +72,42 @@
   (and (= :uneval (node/tag n))
        (some #(= ":clognac/ignore" (node/string %)) (node/children n))))
 
-(defn- children-to-check
-  "The children, without those that follow a `#_:clognac/ignore`.
+(defn- triage
+  "The children, `:ignored` when they follow a `#_:clognac/ignore`, `:kept`
+  otherwise.
 
   Another `#_` may stand in between, such as that of clj-kondo."
   [n]
-  (:kept (reduce (fn [{:keys [ignore?] :as state} child]
-                   (cond
-                     (ignore-marker? child)          (assoc state :ignore? true)
-                     (IGNORED-TAGS (node/tag child)) state
-                     ignore?                         (assoc state :ignore? false)
-                     :else                           (update state :kept conj child)))
-                 {:kept [] :ignore? false}
-                 (node/children n))))
+  (reduce (fn [{:keys [ignore?] :as state} child]
+            (cond
+              (ignore-marker? child)          (assoc state :ignore? true)
+              (IGNORED-TAGS (node/tag child)) state
+              ignore?                         (-> state (assoc :ignore? false) (update :ignored conj child))
+              :else                           (update state :kept conj child)))
+          {:kept [] :ignored [] :ignore? false}
+          (node/children n)))
+
+(defn- container?
+  "Is it made of functions, instead of being one?"
+  [n]
+  (or (CONTAINERS (head n)) (TRANSPARENT-TAGS (node/tag n))))
 
 (defn functions
   "The top-level forms, and those of the `CONTAINERS`, but the ignored ones."
   [n]
   (let [h (head n)]
     (cond
-      (#{"ns" "comment"} h)                               nil
-      (or (CONTAINERS h) (TRANSPARENT-TAGS (node/tag n))) (mapcat functions (children-to-check n))
-      h                                                   [n])))
+      (#{"ns" "comment"} h) nil
+      (container? n)        (mapcat functions (:kept (triage n)))
+      h                     [n])))
+
+(defn- ignored-functions
+  "Those that `functions` leaves out because of a `#_:clognac/ignore`."
+  [n]
+  (when (container? n)
+    (let [{:keys [kept ignored]} (triage n)]
+      (concat (mapcat functions ignored)
+              (mapcat ignored-functions (concat kept ignored))))))
 
 (defn- position
   "Where a form is, or the conditional of a tree."
@@ -273,6 +287,11 @@
      :places  (vec (for [[line violations] (sort-by key (group-by #(:row % line) found))]
                      {:line line, :reasons (reasons violations)}))}))
 
+(defn- unhealthy
+  "The metrics of these functions, but the healthy ones."
+  [metrics]
+  (into [] (comp (filter (comp seq :reasons)) (map #(dissoc % :data?))) metrics))
+
 ;; ---------------------------------------------------------------- the ns form
 
 (defn- ns-form [root]
@@ -300,7 +319,8 @@
   - `:longest`: its longest function, `{:name :line :lines}`;
   - `:unhealthy`: its unhealthy functions, `{:name :line :lines :reasons :places}`.
     The `:places` are the lines to blame, `{:line :reasons}`, each with the
-    reasons and the measures that are its own."
+    reasons and the measures that are its own;
+  - `:ignored`: those that would be, without a `#_:clognac/ignore`."
   [text]
   (let [root      (parser/parse-string-all text)
         form      (ns-form root)
@@ -311,7 +331,8 @@
      :lines     (count (remove str/blank? (str/split-lines text)))
      :nesting   (nesting root)
      :longest   (when (seq code) (select-keys (apply max-key :lines code) [:name :line :lines]))
-     :unhealthy (into [] (comp (filter (comp seq :reasons)) (map #(dissoc % :data?))) functions)}))
+     :unhealthy (unhealthy functions)
+     :ignored   (unhealthy (map function-metrics (ignored-functions root)))}))
 
 (defn- worse?
   "Is there a reason that was not there, or a measure that grew? In a function
@@ -320,6 +341,16 @@
   (some (fn [[reason measure]] (> measure (get old reason 0)))
         (cond-> reasons (:long old) (dissoc :long))))
 
+(defn- newly-ignored
+  "The `:ignored` functions that `base` did not ignore, with `:ignored` as their
+  `:change` and that of their `:places`."
+  [{:keys [ignored]} base]
+  (let [known (frequencies (map :name (:ignored base)))
+        mark  #(assoc % :change :ignored)]
+    (vec (for [[name functions] (group-by :name ignored)
+               function         (drop (known name 0) functions)]
+           (update (mark function) :places (partial mapv mark))))))
+
 (defn compare-with
   "Tells what changed in an analysis since `base`, that of an older version.
 
@@ -327,7 +358,9 @@
     not exist, `:worse` when it has a reason it had not or a measure that grew,
     lines aside, nil otherwise. So has each of its `:places`, compared to the
     whole function as it was;
-  - `:fixed`: how many functions are no longer unhealthy, or no longer there.
+  - `:fixed`: how many functions are no longer unhealthy, or no longer there. To
+    ignore one is not to fix it;
+  - `:ignored`: only those that were not, with `:ignored` as their `:change`.
 
   Functions are matched by name, so a renamed one is both new and fixed. Those
   that share a name, such as the methods of a multimethod, are matched in order."
@@ -344,6 +377,9 @@
         (recur more
                (update before name rest)
                (conj compared (update (change function) :places (partial mapv change)))))
-      (assoc analysis
-             :unhealthy compared
-             :fixed     (transduce (map count) + 0 (vals before))))))
+      (let [ignored (newly-ignored analysis base)
+            gone    (reduce #(update %1 (:name %2) rest) before ignored)]
+        (assoc analysis
+               :unhealthy compared
+               :fixed     (transduce (map count) + 0 (vals gone))
+               :ignored   ignored)))))

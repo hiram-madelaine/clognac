@@ -47,3 +47,10 @@
                                                                             {:line 7 :reasons {:deep 6 :bumpy 2}}]}
                                                         {:name "g" :places [{:line 9 :reasons {:tangled 3}}]}]})))
   (is (empty? (summary/places {:file "src/a.clj" :unhealthy []}))))
+
+(deftest declines
+  (is (= ["src/a.clj:3: g: too deep (4) (ignored)" "src/a.clj:9: f: too deep (5) (worse)"]
+         (summary/declines {:file      "src/a.clj"
+                            :unhealthy [{:name "f" :line 5 :places [{:line 7 :reasons {:deep 4}}
+                                                                    {:line 9 :reasons {:deep 5} :change :worse}]}]
+                            :ignored   [{:name "g" :line 3 :places [{:line 3 :reasons {:deep 4} :change :ignored}]}]}))))

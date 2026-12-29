@@ -27,7 +27,7 @@
 
 (defn why
   "Why a function is unhealthy, or one of its `:places`: `too deep (6)`, and
-  whether that is `(new)` or `(worse)`."
+  whether that is `(new)`, `(worse)` or newly `(ignored)`."
   [{:keys [reasons change]}]
   (str (str/join ", " (for [[reason measure] reasons] (str (IN-WORDS reason) " (" measure ")")))
        (when change (str " (" (name change) ")"))))
@@ -92,3 +92,10 @@
   (for [{:keys [name places]} unhealthy
         {:keys [line] :as place} places]
     (str file ":" line ": " name ": " (why place))))
+
+(defn declines
+  "The `places` that are new, worse or newly ignored in a file, once compared to
+  what it was."
+  [{:keys [unhealthy ignored] :as analysis}]
+  (places (assoc analysis :unhealthy (for [function (sort-by :line (concat unhealthy ignored))]
+                                       (update function :places (partial filter :change))))))

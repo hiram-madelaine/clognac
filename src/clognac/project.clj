@@ -89,13 +89,19 @@
     (apply git root args)
     (catch clojure.lang.ExceptionInfo _ nil)))
 
+(def ^:private MAIN-BRANCHES ["origin/HEAD" "origin/main" "origin/master" "main" "master"])
+
+(defn- fork-commit
+  "Where the current branch left the main one, nil without a main one."
+  [root]
+  (some-> (some #(try-git root "merge-base" "HEAD" %) MAIN-BRANCHES)
+          (str/trim)))
+
 (defn- base-commit
   "Where the current branch left the main one, or `HEAD` without a main one."
   [root]
-  (some-> (or (some #(try-git root "merge-base" "HEAD" %)
-                    ["origin/HEAD" "origin/main" "origin/master" "main" "master"])
-              (try-git root "rev-parse" "--verify" "HEAD"))
-          (str/trim)))
+  (or (fork-commit root)
+      (some-> (try-git root "rev-parse" "--verify" "HEAD") (str/trim))))
 
 (defn base-analysis
   "The analysis of a file as it was at the base of the branch.
@@ -267,6 +273,44 @@
          :before   (totals (concat (map :was known) gone))
          :now      (totals (map :now known))}))))
 
+;; ---------------------------------------------------------------- check
+
+(defn- untracked
+  "The files that were never added to Git, as `changes-since` gives the new ones."
+  [root]
+  (for [path (str/split-lines (apply git root "ls-files" "--others" "--exclude-standard" "--" CLOJURE-FILES))
+        :when (not (str/blank? path))]
+    {:to path :was (source/analyze "")}))
+
+(defn- compare-file
+  "The analysis of a changed file, compared to what it was when both parse."
+  [root {:keys [to was]}]
+  (let [{:keys [error] :as analysis} (analyze-file root to)]
+    (cond-> analysis
+      (and was (not error)) (source/compare-with was))))
+
+(defn check
+  "Compares the source files that changed on the branch, committed or not, to what
+  they were when it left the main one.
+
+  - `:base`: the commit where it did;
+  - `:analyses`: see `clognac.source/compare-with`. A file that does not parse has
+    an `:error`; one that did not then is not compared.
+
+  Throws without a main branch: to compare to `HEAD` would find nothing, and pass
+  for a success. This is what happens in a clone that is not complete."
+  [root]
+  (git root "rev-parse" "--verify" "HEAD")
+  (let [base (or (fork-commit root)
+                 (throw (ex-info (str "no commit in common with " (str/join ", " MAIN-BRANCHES)
+                                      ". Is the whole history there?")
+                                 {:root root})))]
+    {:base     base
+     :analyses (->> (concat (changes-since root base) (untracked root))
+                    (remove #(or (nil? (:to %)) (test-file? (:to %))))
+                    (sort-by :to)
+                    (mapv #(compare-file root %)))}))
+
 ;; ---------------------------------------------------------------- hotspots
 
 (defn hotspots
@@ -277,11 +321,18 @@
        (filter (comp seq :unhealthy))
        (sort-by (juxt (comp - count :unhealthy) (comp - :commits)))))
 
-(defn -main
+;; ---------------------------------------------------------------- command line
+
+(defn- not-analyzed
+  "What to print about a file that does not parse, nil for the others."
+  [{:keys [file error]}]
+  (when error
+    (str "not analyzed: " file " - " error)))
+
+(defn- print-hotspots
   "Prints the 30 files with the most unhealthy functions, then the lines to blame."
-  [& [root]]
-  (let [root      (or root ".")
-        {:keys [analyses] :as trend} (trend root (analyze root))
+  [root]
+  (let [{:keys [analyses] :as trend} (trend root (analyze root))
         unhealthy (hotspots analyses)
         shown     (take 30 unhealthy)]
     (pprint/print-table [:file :lines :unhealthy :trend :commits :bus-factor :tested?]
@@ -290,6 +341,34 @@
     (run! println (mapcat summary/places shown))
     (println (format "\n%d of %d files have unhealthy functions" (count unhealthy) (count analyses)))
     (some-> (summary/trend trend) (println))
-    (doseq [{:keys [file error]} (filter :error analyses)]
-      (println "not analyzed:" file "-" error))
-    (shutdown-agents)))
+    (run! println (keep not-analyzed analyses))))
+
+(defn- print-check
+  "Prints the lines that got worse on the branch, see `check`, then how many
+  files did, and how many functions were fixed. The exit code: 0 when nothing got
+  worse, 1 when something did or a file does not parse, 2 when there is nothing to
+  compare to."
+  [root]
+  (try
+    (let [{:keys [base analyses]} (check root)
+          found (keep #(seq (concat (summary/declines %) (some-> (not-analyzed %) (list)))) analyses)]
+      (run! println (flatten found))
+      (println (format "%s since %s: %d got worse, %s fixed"
+                       (summary/counted (count analyses) "changed file")
+                       (subs base 0 7)
+                       (count found)
+                       (summary/counted (transduce (keep :fixed) + 0 analyses) "unhealthy function")))
+      (if (seq found) 1 0))
+    (catch Exception e
+      (binding [*out* *err*] (println "not checked:" (ex-message e)))
+      2)))
+
+(defn -main
+  "Prints the hotspots of a repository, that of the current directory by default.
+  With `--check`, what got worse on the branch, and exits with an error if any."
+  [& args]
+  (let [root (or (first (remove #{"--check"} args)) ".")]
+    (if (some #{"--check"} args)
+      (System/exit (print-check root))
+      (do (print-hotspots root)
+          (shutdown-agents)))))

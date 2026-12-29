@@ -2,6 +2,7 @@
   (:require [clognac.project :as project]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -149,6 +150,45 @@
              (select-keys (trend root) [:before :now]))))
     (testing "from a directory of the repository"
       (is (= 2 (get (trends (trend (io/file root "src"))) "worse.clj"))))))
+
+(deftest check
+  (let [nested #(str "(defn " %1 " [] " (str/join (repeat %2 "(when a ")) "1" (str/join (repeat %2 ")")) ")\n")
+        ;; what it prints, the last line apart and without its commit, then the exit code
+        check  #(let [code  (atom nil)
+                      lines (str/split-lines (with-out-str (reset! code (#'project/print-check %))))]
+                  [(butlast lines) (str/replace (last lines) #" since \w{7}:" ":") @code])
+        root   (repository "main" {"src/a.clj"      (str "(ns a)\n" (nested "f" 4) (nested "g" 4) (nested "h" 4))
+                                   "src/gone.clj"   (nested "gone" 4)
+                                   "src/broken.clj" "(ns broken"})]
+    (git root "checkout" "-qb" "feature")
+    (testing "no change"
+      (is (= [nil "0 changed files: 0 got worse, 0 unhealthy functions fixed" 0] (check root))))
+    (testing "what was unhealthy may stay so, or improve; tests do not count"
+      (git root "rm" "-q" "src/gone.clj")
+      (commit root {"src/a.clj"       (str "(ns a)\n\n" (nested "f" 4) (nested "g" 3) (nested "h" 4))
+                    "src/broken.clj"  (str "(ns broken)\n" (nested "f" 4))
+                    "test/a_test.clj" (nested "f" 4)})
+      (is (= [nil "2 changed files: 0 got worse, 1 unhealthy function fixed" 0] (check root))))
+    (testing "worse, new and ignored, committed or not"
+      (commit root {"src/a.clj" (str "(ns a)\n" (nested "f" 5) (nested "g" 4) "#_:clognac/ignore\n" (nested "h" 4))})
+      (spit (io/file root "src/b.clj") (nested "i" 4))
+      (is (= [["src/a.clj:2: f: too deep (5) (worse)"
+               "src/a.clj:5: h: too deep (4) (ignored)"
+               "src/b.clj:1: i: too deep (4) (new)"]
+              "3 changed files: 2 got worse, 0 unhealthy functions fixed"
+              1]
+             (check root))))
+    (testing "from a directory of the repository"
+      (is (= ["a.clj" "b.clj" "broken.clj"] (map :file (:analyses (project/check (io/file root "src")))))))
+    (testing "a file that does not parse"
+      (spit (io/file root "src/a.clj") "(ns a")
+      (io/delete-file (io/file root "src/b.clj"))
+      (let [[[line] _ code] (check root)]
+        (is (str/starts-with? line "not analyzed: src/a.clj - "))
+        (is (= 1 code)))))
+  (testing "nothing to compare to is not a success"
+    (is (thrown-with-msg? Exception #"no commit in common with origin/HEAD" (project/check (repository "trunk" {"a.clj" "(ns a)"}))))
+    (is (thrown-with-msg? Exception #"not a git repository" (project/check (directory))))))
 
 (deftest clognac-is-healthy
   (is (empty? (for [{:keys [file unhealthy error]} (project/analyze ".")
