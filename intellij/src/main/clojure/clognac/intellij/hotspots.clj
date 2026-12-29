@@ -13,9 +13,10 @@
            [com.intellij.icons AllIcons$Actions AllIcons$General]
            [com.intellij.ide CommonActionsManager DataManager]
            [com.intellij.openapi.actionSystem CommonDataKeys DataProvider]
+           [com.intellij.openapi.fileEditor FileEditorManager FileEditorManagerListener]
            [com.intellij.openapi.progress ProgressIndicator]
            [com.intellij.openapi.project DumbAwareAction Project]
-           [com.intellij.openapi.vfs LocalFileSystem]
+           [com.intellij.openapi.vfs LocalFileSystem VirtualFile]
            [com.intellij.openapi.wm ToolWindow]
            [com.intellij.pom Navigatable]
            [com.intellij.ui ScrollPaneFactory SimpleColoredComponent SimpleTextAttributes TreeSpeedSearch]
@@ -24,6 +25,7 @@
            [com.intellij.ui.treeStructure Tree]
            [com.intellij.util Consumer EditSourceOnDoubleClickHandler EditSourceOnEnterKeyHandler]
            [com.intellij.util.ui JBUI$Borders JBUI$Panels UIUtil WrapLayout]
+           [com.intellij.util.ui.tree TreeUtil]
            [java.awt Component FlowLayout]
            [java.awt.event ActionListener]
            [java.util List]
@@ -128,6 +130,45 @@
                   (.add ^Component clear))))
     bar))
 
+;; ---------------------------------------------------------------- editor
+
+(defn- full-path
+  "The path on the disk of the `:file` of a row."
+  [^Project project file]
+  (str (.getBasePath project) "/" file))
+
+(defn- path-to
+  "The path in the tree to the first row that leads to a file, that of the file
+  itself. nil without any."
+  ^TreePath [project ^Tree tree ^VirtualFile file]
+  (let [root ^DefaultMutableTreeNode (.getRoot (.getModel tree))]
+    (some->> (enumeration-seq (.preorderEnumeration root))
+             (some (fn [^DefaultMutableTreeNode node]
+                     (when (= (.getPath file) (full-path project (:file (.getUserObject node))))
+                       node)))
+             (TreeUtil/getPathFromRoot))))
+
+(defn- reveal!
+  "Expands a file in the tree and selects it, without taking the focus. Does nothing
+  when it is not there: no file, a healthy one, or one that the filters leave out.
+
+  When one of its functions is selected, it stays so: going to a function from
+  the tree also selects its file in the editor."
+  [project ^Tree tree file]
+  (when-let [path (when file (path-to project tree file))]
+    (.expandPath tree path)
+    (when-not (.isDescendant path (.getSelectionPath tree))
+      (TreeUtil/selectPaths tree ^List (list path)))))
+
+(defn- follow-editor!
+  "Reveals each file that the editor selects, as long as the tool window is there."
+  [^Project project ^ToolWindow tool-window tree]
+  (-> (.getMessageBus project)
+      (.connect (.getDisposable tool-window))
+      (.subscribe FileEditorManagerListener/FILE_EDITOR_MANAGER
+                  (reify FileEditorManagerListener
+                    (selectionChanged [_ event] (reveal! project tree (.getNewFile event)))))))
+
 ;; ---------------------------------------------------------------- state
 
 ;; The state of a tool window, only changed from the UI thread, holds:
@@ -174,12 +215,13 @@
 
 (defn- show-changes!
   "Shows the state each time it changes. The tree is only filled again when its
-  rows change: that collapses its files."
-  [tree links trend state]
+  rows change: that collapses its files, but the one being read."
+  [project tree links trend state]
   (add-watch state ::show
              (fn [_ _ before after]
                (when (not= (map before [:hotspots :chosen]) (map after [:hotspots :chosen]))
-                 (show-hotspots! tree links after))
+                 (show-hotspots! tree links after)
+                 (reveal! project tree (first (.getSelectedFiles (FileEditorManager/getInstance project)))))
                (show-trend! trend after)
                (show-progress! tree after))))
 
@@ -190,7 +232,7 @@
   ^Navigatable [^Project project ^Tree tree]
   (let [{:keys [file line]} (some-> (.getSelectionPath tree) (row-at))]
     (when-let [virtual-file (when file
-                              (.findFileByPath (LocalFileSystem/getInstance) (str (.getBasePath project) "/" file)))]
+                              (.findFileByPath (LocalFileSystem/getInstance) (full-path project file)))]
       (popup/place project virtual-file line))))
 
 (defn- navigable!
@@ -254,7 +296,7 @@
         content (.createContent (ContentFactory/getInstance) panel nil false)]
     (show-hotspots! tree links @state)
     (show-trend! trend @state)
-    (show-changes! tree links trend state)
+    (show-changes! project tree links trend state)
     (.setRootVisible tree false)
     (.setShowsRootHandles tree true)
     (.setCellRenderer tree (HotspotRenderer. render!))
@@ -264,6 +306,7 @@
                                              (let [{:keys [name details]} (row-at path)]
                                                (str name "  " details)))))
     (navigable! project tree)
+    (follow-editor! project tool-window tree)
     (.setTitleActions tool-window ^List (list (.createExpandAllHeaderAction actions tree)
                                                (.createCollapseAllHeaderAction actions tree)
                                                refresh))
