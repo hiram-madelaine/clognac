@@ -7,7 +7,7 @@ import javax.swing.Icon;
 import org.jetbrains.annotations.NotNull;
 
 /**
- * The mark of an unhealthy function in the gutter, for {@code clognac.intellij.gutter}.
+ * The mark of a line to blame in the gutter, for {@code clognac.intellij.gutter}.
  *
  * <p>In Java for the same reason as {@link HotspotsAction}: proxy too overrides
  * every method that is not final in the IDE we compile against.

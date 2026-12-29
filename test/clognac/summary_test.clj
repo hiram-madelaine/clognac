@@ -42,7 +42,8 @@
   (is (= "1 commit in 12 months, tested" (summary/context {:commits 1 :tested? true :trend 0}))))
 
 (deftest places
-  (is (= ["src/a.clj:2: f: too deep (6), too long (389)" "src/a.clj:9: g: tangled condition (3)"]
-         (summary/places {:file "src/a.clj" :unhealthy [{:name "f" :line 2 :reasons {:deep 6 :long 389}}
-                                                        {:name "g" :line 9 :reasons {:tangled 3}}]})))
+  (is (= ["src/a.clj:2: f: too long (389)" "src/a.clj:7: f: too deep (6), bumpy (2)" "src/a.clj:9: g: tangled condition (3)"]
+         (summary/places {:file "src/a.clj" :unhealthy [{:name "f" :places [{:line 2 :reasons {:long 389}}
+                                                                            {:line 7 :reasons {:deep 6 :bumpy 2}}]}
+                                                        {:name "g" :places [{:line 9 :reasons {:tangled 3}}]}]})))
   (is (empty? (summary/places {:file "src/a.clj" :unhealthy []}))))

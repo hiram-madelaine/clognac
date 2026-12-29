@@ -19,11 +19,11 @@ git clone https://github.com/hiram-madelaine/clognac.git && cd clognac
 clojure -M -m clognac.project path/to/a/git/repository
 ```
 
-It prints the files with unhealthy functions, those that have the most first, then those that change the most. Under this table, each of these functions has its line, with the reasons and the measure of each:
+It prints the files with unhealthy functions, those that have the most first, then those that change the most. Under this table come the lines to blame in these functions, with the reasons and the measure of each:
 
 ```text
-src/a/foo.clj:42: parse-order: too deep (6), bumpy (2)
-src/a/foo.clj:118: total: tangled condition (3)
+src/a/foo.clj:47: parse-order: too deep (6)
+src/a/foo.clj:121: total: tangled condition (3)
 ```
 
 Both stop at 30 files. The last lines are about the whole project, and tell whether it declines or only grows:
@@ -39,7 +39,7 @@ Nothing to configure, and the project is only read, never loaded.
 
 The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. On a branch, it also tells what you changed since you left the main one: `3 unhealthy (+1 -2)` means one more unhealthy function and two fixed, and the list marks those that are new or worse: with one more reason, or a measure that grew, the number of lines aside. It follows the file being read, and its changes one second after the last keystroke.
 
-A small glass in the gutter marks the first line of each unhealthy function; its tooltip says why. It goes with the status bar: without the Clognac widget, there is none.
+A small glass in the gutter marks each line to blame, such as the test that is tangled; its tooltip says why. It goes with the status bar: without the Clognac widget, there is none.
 
 The last line of the tooltip is about the file in the project: `42 commits in 12 months, 1 author knows half of it, not tested`. It dates from the opening of the project.
 
@@ -69,10 +69,10 @@ clj-kondo --lint "$(clojure -A:clognac -Spath)" --copy-configs --skip-lint
 ```
 
 ```text
-src/a/foo.clj:42:7: warning: parse-order: too deep (6), bumpy (2)
+src/a/foo.clj:47:9: warning: parse-order: too deep (6)
 ```
 
-To leave a function out, write `#_{:clj-kondo/ignore [:clognac/unhealthy]}` before it: the hook does not see `#_:clognac/ignore`. Set the level of `:clognac/unhealthy` under `:linters`, as for any other.
+To leave a function out, write `#_{:clj-kondo/ignore [:clognac/unhealthy]}` before it, not before the expression to blame, where it has no effect: the hook does not see `#_:clognac/ignore`. Set the level of `:clognac/unhealthy` under `:linters`, as for any other.
 
 ## What it looks at
 
@@ -80,7 +80,7 @@ In the file (`clognac.source`):
 
 | Metric | Meaning |
 |---|---|
-| `:unhealthy` | the functions that break one of the rules below, with their line, the reasons and the measure of each |
+| `:unhealthy` | the functions that break one of the rules below, with their line, the reasons and the measure of each, and the lines to blame |
 | `:longest` | the longest function |
 | `:nesting` | the deepest nesting of `(`, `[` and `{` |
 | `:lines` | the lines that are not blank |
@@ -103,6 +103,8 @@ A function is unhealthy when it is:
 * `:tangled`: a branch whose test has more than 2 logical operators, with an `and` or an `or` inside another. `(and a b c)` has 2, and a conditional in the test counts as one. What is inside an anonymous function, such as the predicate of a `some`, does not count. Give the condition a name.
 
 The measure of a reason, 6 in `too deep (6)`, is the number of levels, of blocks, of lines, or of operators in the worst test.
+
+The lines to blame are those of the conditionals one level too deep, of each of the bumps, of the tests that are tangled, and the first line of a function that is too long. Each one has its own measure: a test with 3 operators says 3, even when another one has 5.
 
 To leave a function out, write `#_:clognac/ignore` before it, as you would with clj-kondo.
 

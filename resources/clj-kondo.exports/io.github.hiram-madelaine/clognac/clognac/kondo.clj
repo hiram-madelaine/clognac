@@ -16,12 +16,13 @@
     (select-keys (meta (if (api/token-node? named) named head)) [:row :col :end-row :end-col])))
 
 (defn check
-  "Reports the unhealthy functions of a form. nil, for clj-kondo to go on with
-  the form as it is."
+  "Reports what makes the functions of a form unhealthy, where it is, or on the
+  name of the function when it is about the whole of it. nil, for clj-kondo to go
+  on with the form as it is."
   [{:keys [node]}]
   (doseq [function (source/functions node)
-          :let     [reasons (source/reasons function)]
-          :when    (seq reasons)]
-    (api/reg-finding! (assoc (place function)
+          {:keys [reason measure] :as violation} (source/violations function)]
+    (api/reg-finding! (assoc (merge (place function) (dissoc violation :reason :measure))
                              :type    :clognac/unhealthy
-                             :message (str (source/label function) ": " (summary/why {:reasons reasons}))))))
+                             :message (str (source/label function) ": "
+                                           (summary/why {:reasons {reason measure}}))))))
