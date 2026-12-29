@@ -17,6 +17,11 @@
                     factoryClass="clognac.intellij.HotspotsToolWindow"
                     anchor="left"
                     icon="/icons/toolWindow.svg"/>
+        <projectConfigurable id="clognac.settings"
+                             parentId="tools"
+                             displayName="Clognac"
+                             nonDefaultProject="true"
+                             provider="clognac.intellij.SettingsPage"/>
     </extensions>
 
     <actions>

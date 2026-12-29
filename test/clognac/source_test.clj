@@ -33,6 +33,21 @@
   (testing "an anonymous function counts in the one that holds it"
     (is (= [["f" 1 {:bumpy 2}]] (unhealthy "(defn f [] #" BUMP " " BUMP ")")))))
 
+(deftest other-thresholds
+  (let [nested  #(str "(defn f [] " (str/join (repeat % "(when a ")) "1" (str/join (repeat % ")")) ")")
+        tangled "(defn f [] (if (and a (or b c) (or d e)) 1 2))"
+        with    (fn [rule threshold code]
+                  (binding [source/*thresholds* (assoc source/THRESHOLDS rule threshold)]
+                    (map last (unhealthy code))))]
+    (testing "the measure stays that of the function"
+      (is (= [{:deep 5}] (with :depth 3 (nested 5))))
+      (is (= [{:deep 5}] (with :depth 4 (nested 5))))
+      (is (= [] (with :depth 5 (nested 5)))))
+    (is (= [{:long 80}] (with :lines 79 (str "(defn f [] " (long-body 10) ")"))))
+    (is (= [] (with :lines 80 (str "(defn f [] " (long-body 10) ")"))))
+    (is (= [{:tangled 4}] (with :operators 3 tangled)))
+    (is (= [] (with :operators 4 tangled)))))
+
 (deftest long-tables
   (let [entry     "(when a\n1\n2\n3\n4)"
         row       (fn [n] (str/join "\n" (repeat n (str ":k " entry))))

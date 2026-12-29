@@ -81,6 +81,8 @@ The last line of the tooltip is about the file in the project: `42 commits in 12
 
 The *Clognac* tool window, on the left or from *Tools | Clognac: Hotspots*, lists the files of the project with unhealthy functions, those that have the most first, then those that change the most. In a monorepo, they are under their modules, those with the most unhealthy functions first. Under each file: its commits, authors and tests, how many more or fewer unhealthy functions it has than a year ago, then these functions, with the reasons. Below the list, a line compares the project to what it was a year ago. Double-click a function, or press Enter, to go to it; the other way round, the file being read is expanded and selected in the list, when it is there; type to search the files and the functions; the buttons at the top expand or collapse everything. Five filters, above the list, add up: *Module*, in a monorepo, only keeps the files of one module; *Violation*, the functions that are too deep, bumpy, too long or tangled; *Tests*, the files that are tested or not; *Authors*, those that so many active authors know half of; *Trend*, those that are getting worse or better: they have more or fewer unhealthy functions than a year ago, when they already existed. They only offer what the project has, and a cross clears each one. The project is analyzed when the tool window first opens, then with its *Refresh* button, on what is saved.
 
+*Settings | Tools | Clognac* holds what each project can change: whether the list follows the file being read, and the thresholds of the functions that are too long, too deep or tangled. They apply at once to the file being read, and to the list with *Refresh*, which it offers when they have changed. Only the plugin follows them: `--check` and the clj-kondo hook keep the default ones, so they may report a function that the IDE finds healthy, or the other way round.
+
 To build the plugin, with Java 17:
 
 ```shell
@@ -145,7 +147,7 @@ The lines to blame are those of the conditionals one level too deep, of each of 
 
 To leave a function out, write `#_:clognac/ignore` before it, as you would with clj-kondo.
 
-The thresholds are absolute: the health of a namespace does not depend on that of the others.
+The thresholds are absolute: the health of a namespace does not depend on that of the others. Those above are the default ones, and the only ones outside of the plugin.
 
 ## Known limits
 

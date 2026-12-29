@@ -31,7 +31,11 @@
   `:entries` is not about health: beyond it, a map or a call is a table."
   {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9, :operators 2, :operator-levels 1, :entries 14})
 
-(defn- over? [rule value] (> value (THRESHOLDS rule)))
+(def ^:dynamic *thresholds*
+  "Those in use: `THRESHOLDS`, unless the caller binds others, as the plugin does."
+  THRESHOLDS)
+
+(defn- over? [rule value] (> value (*thresholds* rule)))
 
 ;; ---------------------------------------------------------------- reading nodes
 
@@ -130,7 +134,7 @@
 (defn- too-deep
   "The conditionals one level beyond the threshold, without those they hold."
   [trees]
-  (nth (iterate (partial mapcat identity) trees) (:depth THRESHOLDS)))
+  (nth (iterate (partial mapcat identity) trees) (:depth *thresholds*)))
 
 (defn- height
   "How many lines a form spans."
@@ -261,7 +265,7 @@
                 (assoc (position culprit) :reason reason :measure measure))]
     (concat
      (for [tree (too-deep trees)]
-       (blame :deep (+ (:depth THRESHOLDS) (depth tree)) tree))
+       (blame :deep (+ (:depth *thresholds*) (depth tree)) tree))
      (when (and (not data?) (over? :bumps (count bumps)))
        (map #(blame :bumpy (count bumps) %) bumps))
      (when (and (not data?) (too-long? n))

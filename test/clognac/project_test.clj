@@ -1,5 +1,6 @@
 (ns clognac.project-test
   (:require [clognac.project :as project]
+            [clognac.source :as source]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -149,7 +150,11 @@
       (is (= {:before {:unhealthy 5 :lines 11} :now {:unhealthy 5 :lines 11}}
              (select-keys (trend root) [:before :now]))))
     (testing "from a directory of the repository"
-      (is (= 2 (get (trends (trend (io/file root "src"))) "worse.clj"))))))
+      (is (= 2 (get (trends (trend (io/file root "src"))) "worse.clj"))))
+    (testing "other thresholds, in every thread, then and now"
+      (is (= [0 0] (map :unhealthy ((juxt :before :now)
+                                    (binding [source/*thresholds* (assoc source/THRESHOLDS :depth 4)]
+                                      (trend root)))))))))
 
 (deftest check
   (let [nested #(str "(defn " %1 " [] " (str/join (repeat %2 "(when a ")) "1" (str/join (repeat %2 ")")) ")\n")
