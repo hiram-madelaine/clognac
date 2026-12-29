@@ -1,5 +1,5 @@
 (ns clognac.kondo-test
-  "The clj-kondo hook reports the same functions as Clognac."
+  "The clj-kondo hook reports the same violations as Clognac, on the same lines."
   (:require [clj-kondo.core :as clj-kondo]
             [clognac.source :as source]
             [clognac.summary :as summary]
@@ -10,7 +10,7 @@
 (def ^:private CONFIG-DIR "resources/clj-kondo.exports/io.github.hiram-madelaine/clognac")
 
 (defn- findings
-  "The messages of the hook on the text of a file, sorted."
+  "The lines and the messages of the hook on the text of a file, sorted."
   [extension text]
   (let [file (File/createTempFile "clognac" extension)]
     (try
@@ -20,7 +20,7 @@
                             :config-dir CONFIG-DIR})
            (:findings)
            (filter (comp #{:clognac/unhealthy} :type))
-           (map :message)
+           (map (juxt :row :message))
            (sort))
       (finally (.delete file)))))
 
@@ -32,7 +32,7 @@
             ["(ns a (:require [clojure.test :refer [deftest]]))"
              "(defn healthy [a] (when a 1))"
              (str "(defn ^:private f \"doc\" [a b c d]\n  " DEEP ")")
-             (str "(defn- g [a b c d e]\n  " TANGLED ")")
+             (str "(defn- g [a b c d e]\n  " TANGLED "\n  #" TANGLED ")")
              (str "(defn h [a b c d]\n  " DEEP "\n  " DEEP ")")
              (str "(defn i [a b c d]" (str/join (repeat 71 "\n")) DEEP ")")
              (str "(defmulti m identity)\n(defmethod m 1 [a b c d] " DEEP ")")
@@ -47,8 +47,11 @@
     "summary.clj"))
 
 (deftest same-as-clognac
-  (let [expected (sort (map #(str (:name %) ": " (summary/why %)) (:unhealthy (source/analyze CODE))))]
-    (is (= 8 (count expected)))
+  (let [expected (sort (for [{:keys [name places]}  (:unhealthy (source/analyze CODE))
+                             {:keys [line reasons]} places
+                             reason                 reasons]
+                         [line (str name ": " (summary/why {:reasons [reason]}))]))]
+    (is (= 13 (count expected)))
     (is (= expected (findings ".clj" CODE)))
     (is (= expected (findings ".cljs" CODE)))))
 

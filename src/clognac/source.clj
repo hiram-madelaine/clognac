@@ -19,7 +19,7 @@
   #{"defrecord" "deftype" "extend-type" "extend-protocol" "do" ":clj" ":cljs" ":default"})
 
 (def THRESHOLDS
-  "Beyond any of these, a function is unhealthy: see `reasons`.
+  "Beyond any of these, a function is unhealthy: see `violations`.
 
   `:bump` is the levels beyond which a block of conditionals counts as a bump.
   Two are common in healthy code: a guard in a `doseq`, a `when` around an
@@ -95,17 +95,28 @@
       (or (CONTAINERS h) (TRANSPARENT-TAGS (node/tag n))) (mapcat functions (children-to-check n))
       h                                                   [n])))
 
+(defn- position
+  "Where a form is, or the conditional of a tree."
+  [form]
+  (select-keys (meta form) [:row :col :end-row :end-col]))
+
 (defn- condition-trees
-  "The conditionals of a form, each one as the vector of those nested in it.
-  Those of `left-out`, a form within this one, do not count."
+  "The conditionals of a form, each one as the vector of those nested in it, with
+  its position as metadata. Those of `left-out`, a form within this one, do not
+  count."
   ([n] (condition-trees n nil))
   ([n left-out]
    (let [nested (mapcat #(when-not (identical? left-out %) (condition-trees % left-out)) (children n))]
-     (if (CONDITIONALS (head n)) [(vec nested)] nested))))
+     (if (CONDITIONALS (head n)) [(with-meta (vec nested) (position n))] nested))))
 
 (defn- depth [tree] (inc (transduce (map depth) max 0 tree)))
 (defn- size [tree] (inc (transduce (map size) + 0 tree)))
 (defn- bump? [tree] (over? :bump (depth tree)))
+
+(defn- too-deep
+  "The conditionals one level beyond the threshold, without those they hold."
+  [trees]
+  (nth (iterate (partial mapcat identity) trees) (:depth THRESHOLDS)))
 
 (defn- height
   "How many lines a form spans."
@@ -208,41 +219,59 @@
   (+ (if (LOGICAL (head n)) 1 0)
      (transduce (map operator-levels) max 0 (operands n))))
 
-(defn reasons
-  "Why a function is unhealthy, after Adam Tornhill's \"bumpy road\": each reason
-  with its measure, `{:deep 6}`.
+(defn- tangled? [test]
+  (and (over? :operators (operators test))
+       (over? :operator-levels (operator-levels test))))
 
-  - `:deep`: too many levels of conditionals;
-  - `:bumpy`: several blocks of nested conditionals, one after the other;
-  - `:long`: many lines, with such a block or many conditionals, a table aside;
-  - `:tangled`: a branch whose test nests `and` and `or`. Measured by the
-    operators of the worst one.
+(defn violations
+  "Why a function is unhealthy, after Adam Tornhill's \"bumpy road\": each
+  `:reason` with its `:measure`, and the `:row`, `:col`, `:end-row` and
+  `:end-col` of the expression to blame.
+
+  - `:deep`: a conditional one level too far. Measured by the levels down to the
+    last one it holds;
+  - `:bumpy`: several blocks of nested conditionals, one after the other. Each
+    one is to blame, and measured by how many there are;
+  - `:long`: many lines, with such a block or many conditionals, a table aside.
+    The whole function is to blame: there is no position;
+  - `:tangled`: the test of a branch that nests `and` and `or`. Measured by its
+    operators.
 
   A `def` is a table of data: its bumps and its lines do not count, they are
   those of entries that have nothing to do with one another."
   [n]
-  (let [trees    (condition-trees n)
-        data?    (= "def" (head n))
-        levels   (transduce (map depth) max 0 trees)
-        bumps    (count (filter bump? trees))
-        tangled? (fn [test] (and (over? :operators (operators test))
-                                 (over? :operator-levels (operator-levels test))))
-        tangled  (filter tangled? (branch-tests n))]
-    (cond-> {}
-      (over? :depth levels)
-      (assoc :deep levels)
+  (let [trees (condition-trees n)
+        data? (= "def" (head n))
+        bumps (filter bump? trees)
+        blame (fn [reason measure culprit]
+                (assoc (position culprit) :reason reason :measure measure))]
+    (concat
+     (for [tree (too-deep trees)]
+       (blame :deep (+ (:depth THRESHOLDS) (depth tree)) tree))
+     (when (and (not data?) (over? :bumps (count bumps)))
+       (map #(blame :bumpy (count bumps) %) bumps))
+     (when (and (not data?) (too-long? n))
+       [{:reason :long, :measure (height n)}])
+     (for [test (branch-tests n) :when (tangled? test)]
+       (blame :tangled (operators test) test)))))
 
-      (and (not data?) (over? :bumps bumps))
-      (assoc :bumpy bumps)
-
-      (and (not data?) (too-long? n))
-      (assoc :long (height n))
-
-      (seq tangled)
-      (assoc :tangled (transduce (map operators) max 0 tangled)))))
+(defn- reasons
+  "Each reason of these violations with its worst measure, `{:deep 6}`."
+  [violations]
+  (reduce (fn [worst {:keys [reason measure]}] (update worst reason (fnil max 0) measure))
+          {}
+          violations))
 
 (defn- function-metrics [n]
-  {:name (label n), :line (:row (meta n)), :lines (height n), :data? (= "def" (head n)), :reasons (reasons n)})
+  (let [line  (:row (meta n))
+        found (violations n)]
+    {:name    (label n)
+     :line    line
+     :lines   (height n)
+     :data?   (= "def" (head n))
+     :reasons (reasons found)
+     :places  (vec (for [[line violations] (sort-by key (group-by #(:row % line) found))]
+                     {:line line, :reasons (reasons violations)}))}))
 
 ;; ---------------------------------------------------------------- the ns form
 
@@ -269,7 +298,9 @@
   - `:lines`: lines that are not blank;
   - `:nesting`: deepest nesting of `(`, `[` and `{`;
   - `:longest`: its longest function, `{:name :line :lines}`;
-  - `:unhealthy`: its unhealthy functions, `{:name :line :lines :reasons}`."
+  - `:unhealthy`: its unhealthy functions, `{:name :line :lines :reasons :places}`.
+    The `:places` are the lines to blame, `{:line :reasons}`, each with the
+    reasons and the measures that are its own."
   [text]
   (let [root      (parser/parse-string-all text)
         form      (ns-form root)
@@ -279,7 +310,7 @@
      :requires  (some-> form (requires))
      :lines     (count (remove str/blank? (str/split-lines text)))
      :nesting   (nesting root)
-     :longest   (when (seq code) (dissoc (apply max-key :lines code) :data? :reasons))
+     :longest   (when (seq code) (select-keys (apply max-key :lines code) [:name :line :lines]))
      :unhealthy (into [] (comp (filter (comp seq :reasons)) (map #(dissoc % :data?))) functions)}))
 
 (defn- worse?
@@ -294,21 +325,25 @@
 
   - each unhealthy function has a `:change`: `:new` when it was healthy or did
     not exist, `:worse` when it has a reason it had not or a measure that grew,
-    lines aside, nil otherwise;
+    lines aside, nil otherwise. So has each of its `:places`, compared to the
+    whole function as it was;
   - `:fixed`: how many functions are no longer unhealthy, or no longer there.
 
   Functions are matched by name, so a renamed one is both new and fixed. Those
   that share a name, such as the methods of a multimethod, are matched in order."
   [{:keys [unhealthy] :as analysis} base]
-  (loop [[{:keys [name reasons] :as function} & more] unhealthy
+  (loop [[{:keys [name] :as function} & more] unhealthy
          before   (group-by :name (:unhealthy base))
          compared []]
     (if function
       (let [old    (first (before name))
-            change (cond
-                     (nil? old)                      :new
-                     (worse? (:reasons old) reasons) :worse)]
-        (recur more (update before name rest) (conj compared (assoc function :change change))))
+            change (fn [{:keys [reasons] :as place}]
+                     (assoc place :change (cond
+                                            (nil? old)                      :new
+                                            (worse? (:reasons old) reasons) :worse)))]
+        (recur more
+               (update before name rest)
+               (conj compared (update (change function) :places (partial mapv change)))))
       (assoc analysis
              :unhealthy compared
              :fixed     (transduce (map count) + 0 (vals before))))))

@@ -278,7 +278,7 @@
        (sort-by (juxt (comp - count :unhealthy) (comp - :commits)))))
 
 (defn -main
-  "Prints the 30 files with the most unhealthy functions, then these functions."
+  "Prints the 30 files with the most unhealthy functions, then the lines to blame."
   [& [root]]
   (let [root      (or root ".")
         {:keys [analyses] :as trend} (trend root (analyze root))

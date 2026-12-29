@@ -79,6 +79,21 @@
     (testing "in a def too"
       (is (= [["t" 1 {:tangled 3}]] (unhealthy "(def t {:a (if " tangled " 1 2)})"))))))
 
+(deftest places-to-blame
+  (let [places  (fn [& lines] (mapcat (comp (partial map (juxt :line :reasons)) :places)
+                                      (:unhealthy (source/analyze (str/join "\n" lines)))))
+        tangled "(or a (and b c d))"]
+    (testing "every tangled test, with its own measure, not the branch"
+      (is (= [[3 {:tangled 3}] [6 {:tangled 4}]]
+             (places "(defn f []" "  (if" tangled "    1 2)" "  (cond a 1" "    (or a (and b c d e)) 2))"))))
+    (testing "each conditional one level too far, down to the last level it holds"
+      (is (= [[4 {:deep 5}] [6 {:deep 4}]]
+             (places "(defn f []" "  (if a" "    (if b (if c" "      (if d" "        (if e 1))" "      (when f 1)))))"))))
+    (testing "each bump"
+      (is (= [[2 {:bumpy 2}] [4 {:bumpy 2}]] (places "(defn f []" BUMP TWO-LEVELS BUMP ")"))))
+    (testing "the function when it is long, once per line"
+      (is (= [[2 {:long 80 :tangled 3}]] (places "" (str "(defn f [] (if " tangled " 1 2)" (long-body 10) ")")))))))
+
 (deftest functions-in-containers
   (testing "each method stands for itself"
     (is (= [] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " BUMP ")\n (store [_] " BUMP "))")))
@@ -114,6 +129,14 @@
       (is (= [[nil] 0] (changes [["f" {:deep 5}]] [["f" {:deep 4}]])))
       (is (= [[nil] 0] (changes [["f" {:deep 4 :long 80}]] [["f" {:long 80}]]))))
     (is (= [[] 1] (changes [["f" {:deep 4}]] [])))
+    (testing "only the places that are worse than the function was"
+      (is (= [nil :worse]
+             (->> (source/compare-with
+                   {:unhealthy [{:name "f" :reasons {:deep 5} :places [{:reasons {:deep 4}} {:reasons {:deep 5}}]}]}
+                   {:unhealthy [{:name "f" :reasons {:deep 4}}]})
+                  (:unhealthy)
+                  (mapcat :places)
+                  (map :change)))))
     (testing "renamed"
       (is (= [[:new] 1] (changes [["f" {:deep 4}]] [["g" {:deep 4}]]))))
     (testing "methods that share a name"

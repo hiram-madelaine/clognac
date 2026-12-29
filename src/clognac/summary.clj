@@ -3,7 +3,7 @@
   (:require [clojure.string :as str]))
 
 (def IN-WORDS
-  "The reasons of `clognac.source/reasons`."
+  "The reasons of `clognac.source/violations`."
   {:deep "too deep", :bumpy "bumpy", :long "too long", :tangled "tangled condition"})
 
 (defn- changes
@@ -26,8 +26,8 @@
     :else              (str "Clognac: " (count unhealthy) " unhealthy" (changes analysis))))
 
 (defn why
-  "Why a function is unhealthy, `too deep (6)`, and whether that is `(new)` or
-  `(worse)`."
+  "Why a function is unhealthy, or one of its `:places`: `too deep (6)`, and
+  whether that is `(new)` or `(worse)`."
   [{:keys [reasons change]}]
   (str (str/join ", " (for [[reason measure] reasons] (str (IN-WORDS reason) " (" measure ")")))
        (when change (str " (" (name change) ")"))))
@@ -86,8 +86,9 @@
        (str/join ", ")))
 
 (defn places
-  "One line per unhealthy function of a file, `file:line: name: why`, as linters
+  "One line per place to blame in a file, `file:line: function: why`, as linters
   do: terminals and editors make a link of it."
   [{:keys [file unhealthy]}]
-  (for [{:keys [name line] :as function} unhealthy]
-    (str file ":" line ": " name ": " (why function))))
+  (for [{:keys [name places]} unhealthy
+        {:keys [line] :as place} places]
+    (str file ":" line ": " name ": " (why place))))
