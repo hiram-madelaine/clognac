@@ -39,7 +39,9 @@
     (for [{:keys [name line] :as function} unhealthy]
       (str name ", line " line ": " (why function)))))
 
-(defn- counted [n thing]
+(defn counted
+  "`1 file`, `2 files`."
+  [n thing]
   (str n " " thing (when (not= 1 n) "s")))
 
 (defn- file-trend [{:keys [trend added?]}]

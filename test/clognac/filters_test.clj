@@ -44,6 +44,16 @@
               ["trend unknown (1)" "getting better (1)"]]
              (texts {:tests false}))))))
 
+(deftest by-module
+  (let [names (fn [hotspots] (map (juxt :name :unhealthy #(map :file (:hotspots %))) (filters/by-module hotspots)))]
+    (is (= [["root module" 3 ["a"]] ["api" 2 ["b"]] ["front" 1 ["c"]]] (names HOTSPOTS)))
+    (testing "the module with the most functions first, not that of the first file"
+      (is (= [["api" 4 ["b" "d"]] ["root module" 3 ["a"]]]
+             (names [(first HOTSPOTS) (second HOTSPOTS) (assoc (second HOTSPOTS) :file "d")]))))
+    (testing "only what the filters keep"
+      (is (= [["api" 2 ["b"]] ["root module" 1 ["a"]]] (names (filters/narrow {:violation :deep} HOTSPOTS)))))
+    (is (empty? (names [])))))
+
 (deftest useful?
   (let [labels #(map :label (filter (fn [by] (filters/useful? by %)) filters/FILTERS))]
     (is (= ["Module" "Violation" "Tests" "Authors" "Trend"] (labels HOTSPOTS)))

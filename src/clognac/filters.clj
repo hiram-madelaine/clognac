@@ -19,6 +19,11 @@
   {:values (comp vector metric)
    :narrow (fn [value hotspots] (filter #(= value (metric %)) hotspots))})
 
+(defn- module-name
+  "A module in words, nil being that of the root."
+  [module]
+  (or module "root module"))
+
 (defn- authors [bus-factor]
   (get {nil "never committed", 0 "mostly gone", 1 "1 author"}
        bus-factor
@@ -46,7 +51,7 @@
           :id    :module
           :label "Module"
           :help  "The closest directory with a deps.edn, a shadow-cljs.edn or a project.clj"
-          :words #(or % "root module"))
+          :words module-name)
    {:id     :violation
     :label  "Violation"
     :values (comp (partial mapcat :reasons) :unhealthy)
@@ -83,11 +88,26 @@
   (for [[value n] (sort-by key (frequencies (mapcat values (narrow (dissoc chosen id) hotspots))))]
     {:text (str (words value) " (" n ")"), :value value}))
 
+(defn several-modules?
+  "Whether these hotspots are not all of the same module."
+  [hotspots]
+  (< 1 (count (distinct (map :module hotspots)))))
+
+(defn by-module
+  "The `:hotspots` of each module, in the same order, its `:name` and how many
+  `:unhealthy` functions it has. The modules that have the most come first."
+  [hotspots]
+  (->> (group-by :module hotspots)
+       (map (fn [[module hotspots]]
+              {:name      (module-name module)
+               :unhealthy (transduce (map (comp count :unhealthy)) + 0 hotspots)
+               :hotspots  hotspots}))
+       (sort-by (juxt (comp - :unhealthy) :name))))
+
 (defn useful?
   "Whether a filter is worth showing: not that of the modules when there is only one."
-  [{:keys [id values]} hotspots]
-  (or (not= :module id)
-      (< 1 (count (distinct (mapcat values hotspots))))))
+  [{:keys [id]} hotspots]
+  (or (not= :module id) (several-modules? hotspots)))
 
 (defn in-words
   "What is chosen in a filter, nil when it is not used."

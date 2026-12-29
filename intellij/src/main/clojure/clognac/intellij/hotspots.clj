@@ -11,7 +11,7 @@
             [com.github.ericdallo.clj4intellij.tasks :as tasks])
   (:import [clognac.intellij HotspotRenderer]
            [com.intellij.icons AllIcons$Actions AllIcons$General]
-           [com.intellij.ide DataManager]
+           [com.intellij.ide CommonActionsManager DataManager]
            [com.intellij.openapi.actionSystem CommonDataKeys DataProvider]
            [com.intellij.openapi.progress ProgressIndicator]
            [com.intellij.openapi.project DumbAwareAction Project]
@@ -53,13 +53,33 @@
      (for [{:keys [name line] :as function} unhealthy]
        {:name name, :details (summary/why function), :file file, :line line}))))
 
-(defn- tree-model ^DefaultTreeModel [counted hotspots]
-  (let [root (DefaultMutableTreeNode.)]
-    (doseq [hotspot hotspots
-            :let [[file & under] (map #(DefaultMutableTreeNode. %) (rows counted hotspot))]]
-      (.add root file)
-      (run! #(.add ^DefaultMutableTreeNode file %) under))
-    (DefaultTreeModel. root)))
+(defn- node
+  "A row in the tree, with the nodes under it."
+  ^DefaultMutableTreeNode [row under]
+  (let [node (DefaultMutableTreeNode. row)]
+    (run! #(.add node ^DefaultMutableTreeNode %) under)
+    node))
+
+(defn- file-node
+  "A file, with its `rows` under it."
+  [counted hotspot]
+  (let [[file & under] (rows counted hotspot)]
+    (node file (map #(node % nil) under))))
+
+(defn- module-node
+  "Its row leads nowhere: it has no `:file`."
+  [counted {:keys [name unhealthy hotspots]}]
+  (node {:name    name
+         :details (str unhealthy " " counted "  " (summary/counted (count hotspots) "file"))}
+        (map #(file-node counted %) hotspots)))
+
+(defn- tree-model
+  "The files, under their modules when `modules?`."
+  ^DefaultTreeModel [counted modules? hotspots]
+  (DefaultTreeModel.
+   (node nil (if modules?
+               (map #(module-node counted %) (filters/by-module hotspots))
+               (map #(file-node counted %) hotspots)))))
 
 (defn- row-at [^TreePath path]
   (.getUserObject ^DefaultMutableTreeNode (.getLastPathComponent path)))
@@ -134,10 +154,16 @@
     (.setVisible clear (some? words))))
 
 (defn- show-hotspots!
-  "Fills the tree with the hotspots that pass the filters, and updates these."
+  "Fills the tree with the hotspots that pass the filters, and updates these.
+  The filters do not change whether the files are shown by module."
   [^Tree tree links {:keys [hotspots chosen] :as state}]
-  (.setModel tree (tree-model (summary/IN-WORDS (:violation chosen) "unhealthy")
-                              (filters/narrow chosen hotspots)))
+  (let [modules? (filters/several-modules? hotspots)]
+    (.setModel tree (tree-model (summary/IN-WORDS (:violation chosen) "unhealthy")
+                                modules?
+                                (filters/narrow chosen hotspots)))
+    (when modules?
+      ;; from the last one: the rows of the others do not move
+      (run! #(.expandRow tree (int %)) (range (dec (.getRowCount tree)) -1 -1))))
   (run! #(show-filter! % state) links))
 
 (defn- show-trend! [^JLabel label {:keys [trend]}]
@@ -148,7 +174,7 @@
 
 (defn- show-changes!
   "Shows the state each time it changes. The tree is only filled again when its
-  rows change: that collapses it."
+  rows change: that collapses its files."
   [tree links trend state]
   (add-watch state ::show
              (fn [_ _ before after]
@@ -160,15 +186,16 @@
 ;; ---------------------------------------------------------------- actions
 
 (defn- selected-place
-  "Where the selected row leads, nil without a selection."
+  "Where the selected row leads, nil without a selection or for a module."
   ^Navigatable [^Project project ^Tree tree]
-  (when-let [{:keys [file line]} (some-> (.getSelectionPath tree) (row-at))]
-    (when-let [virtual-file (.findFileByPath (LocalFileSystem/getInstance) (str (.getBasePath project) "/" file))]
+  (let [{:keys [file line]} (some-> (.getSelectionPath tree) (row-at))]
+    (when-let [virtual-file (when file
+                              (.findFileByPath (LocalFileSystem/getInstance) (str (.getBasePath project) "/" file)))]
       (popup/place project virtual-file line))))
 
 (defn- navigable!
   "Goes to the selected row on a double click, Enter or *Jump to Source*. The IDE
-  asks the tree where to: a double click on a file only expands it."
+  asks the tree where to: a double click on a module or a file only expands it."
   [project ^Tree tree]
   (DataManager/registerDataProvider
    tree
@@ -217,6 +244,7 @@
         links   (doall (filter-links state))
         trend   (doto (JLabel.)
                   (.setBorder (JBUI$Borders/empty 4 8)))
+        actions (CommonActionsManager/getInstance)
         refresh (DumbAwareAction/create "Refresh" AllIcons$Actions/Refresh
                                         (reify Consumer
                                           (consume [_ _] (refresh! project state))))
@@ -236,6 +264,8 @@
                                              (let [{:keys [name details]} (row-at path)]
                                                (str name "  " details)))))
     (navigable! project tree)
-    (.setTitleActions tool-window ^List (list refresh))
+    (.setTitleActions tool-window ^List (list (.createExpandAllHeaderAction actions tree)
+                                               (.createCollapseAllHeaderAction actions tree)
+                                               refresh))
     (.addContent (.getContentManager tool-window) content)
     (refresh! project state)))
