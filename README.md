@@ -114,40 +114,99 @@ To leave a function out, write `#_{:clj-kondo/ignore [:clognac/unhealthy]}` befo
 
 ## What it looks at
 
-In the file (`clognac.source`):
+Two questions, one after the other. Is this code hard to read? The file alone answers. Does it matter? Only the project knows: a complicated function that nobody touches costs little, the same one in a file that changes every week, without tests, costs each time.
 
-| Metric | Meaning |
-|---|---|
-| `:unhealthy` | the functions that break one of the rules below, with their line, the reasons and the measure of each, and the lines to blame |
-| `:ignored` | those that would be unhealthy, without a `#_:clognac/ignore` |
-| `:longest` | the longest function |
-| `:nesting` | the deepest nesting of `(`, `[` and `{` |
-| `:lines` | the lines that are not blank |
+### A function: healthy or not
 
-In the project (`clognac.project`):
+There is no score. A function is unhealthy when it breaks at least one of four rules, and the number that follows a reason, 4 in `too deep (4)`, is its measure: what to bring back under the threshold.
 
-| Metric | Meaning |
-|---|---|
-| `:commits` | commits over the last 12 months |
-| `:bus-factor` | how many active authors gather half of the lines, 0 when the knowledge is gone |
-| `:tested?` | a test namespace requires it, or bears its name followed by `-test` |
-| `:module` | the closest directory with a `deps.edn`, a `shadow-cljs.edn` or a Leiningen `project.clj`, blank for the root |
-| `:trend` | how many more unhealthy functions than 12 months before the last commit, all of them for a new file |
+What counts is the conditionals: all that branches or loops, such as `if`, `when`, `cond`, `case`, `for`, `doseq`, `loop` or `catch`.
 
-A function is unhealthy when it is:
+**Too deep** (`:deep`): more than 3 levels of conditionals, one inside the other. To understand the last one, you have to keep all the others in mind. The measure is the number of levels.
 
-* `:deep`: more than 3 levels of conditionals;
-* `:bumpy`: more than one block with at least 3 levels of conditionals, one after the other;
-* `:long`: more than 70 lines, with such a block or more than 9 conditionals. A table is read one entry at a time: when a map or a call of at least 15 entries takes half of the function, each entry is judged alone, and so is the function without the table;
-* `:tangled`: a branch whose test has more than 2 logical operators, with an `and` or an `or` inside another. `(and a b c)` has 2, and a conditional in the test counts as one. What is inside an anonymous function, such as the predicate of a `some`, does not count. Give the condition a name.
+```clojure
+(defn ship [order]
+  (when (:paid? order)               ; 1
+    (doseq [line (:lines order)]     ; 2
+      (if (:in-stock? line)          ; 3
+        (when-not (:shipped? line)   ; 4: too deep (4)
+          (send! line))
+        (back-order! line)))))
+```
 
-The measure of a reason, 6 in `too deep (6)`, is the number of levels, of blocks, of lines, or of operators in the worst test.
+Give a name to what is inside: here, a function that ships one line.
+
+**Bumpy** (`:bumpy`): more than one block with at least 3 levels of conditionals, one after the other. Each one is bearable, but they are often as many functions that were never separated. The measure is the number of blocks.
+
+```clojure
+(defn import! [orders customers]
+  (doseq [order orders]              ; first bump: bumpy (2)
+    (when (valid? order)
+      (if (known? order) (update! order) (insert! order))))
+  (doseq [customer customers]        ; second bump: bumpy (2)
+    (when (active? customer)
+      (if (known? customer) (update! customer) (insert! customer)))))
+```
+
+Make a function of each bump.
+
+**Too long** (`:long`): more than 70 lines, with such a block or more than 9 conditionals. Length alone is not a fault: a long function without much logic passes. The measure is the number of lines.
+
+A table is read one entry at a time: when a map or a call of at least 15 entries takes half of the function, each entry is judged alone, and so is the function without the table.
+
+**Tangled condition** (`:tangled`): a branch whose test has more than 2 logical operators, with an `and` or an `or` inside another. The measure is the number of operators in the worst test: `(and a b c)` has 2, as in `a && b && c`, and a conditional in the test counts as one.
+
+```clojure
+(if (or admin? (and owner? (not locked?) (< age 30)))  ; tangled condition (3)
+  (edit doc)
+  (view doc))
+```
+
+Give the condition a name, such as `may-edit?`. A flat `(and a b c d e)` passes, whatever its length. What is inside an anonymous function, such as the predicate of a `some`, does not count.
+
+A `def` is data: it is never bumpy nor too long, but it can be too deep or tangled.
 
 The lines to blame are those of the conditionals one level too deep, of each of the bumps, of the tests that are tangled, and the first line of a function that is too long. Each one has its own measure: a test with 3 operators says 3, even when another one has 5.
 
+The thresholds are absolute: the health of a namespace does not depend on that of the others. Those above are the default ones, and the only ones outside of the plugin.
+
 To leave a function out, write `#_:clognac/ignore` before it, as you would with clj-kondo.
 
-The thresholds are absolute: the health of a namespace does not depend on that of the others. Those above are the default ones, and the only ones outside of the plugin.
+### A file: where to start
+
+These are the columns of the command line, and what the plugin says of a file. No threshold here: they help to choose among the files with unhealthy functions.
+
+| Metric | What it measures | How to read it |
+|---|---|---|
+| `:unhealthy` | its unhealthy functions | the files that have the most come first |
+| `:commits` | the commits over the last 12 months | the more a file changes, the more often its faults are paid for, and the sooner a repair pays off. It decides between files with as many unhealthy functions |
+| `:trend` | how many more unhealthy functions than 12 months before, all of them for a new file | `2`: it got worse; `-1`: it got better; `0`: as many as before, not always the same ones |
+| `:bus-factor` | how many active authors, those with a commit in the last 12 months, it takes to gather half of the lines ever added to the file | `1`: a single person knows at least half of it, so have someone else review or change it; `0`: most of what was known left with former authors, so read before you change |
+| `:tested?` | whether a test namespace requires it, or bears its name followed by `-test` | `false`: write a test before you repair. `true` does not say that the test covers it |
+| `:lines` | the lines that are not blank | the size, to put the rest into perspective |
+
+The 12 months are counted back from the last commit, not from today: same commit, same figures.
+
+A file with many unhealthy functions, many commits and a positive trend is the first to repair. With as many unhealthy functions but no commit in a year, it can wait.
+
+### The project: decline or growth
+
+```text
+31 unhealthy functions, 20 a year ago (+55%); 9100 lines, 7000 a year ago (+30%)
+```
+
+Compare the two percentages. Here the unhealthy functions grow faster than the code: the project declines. With the same one on both sides, it only grows.
+
+### From Clojure
+
+`clognac.source/analyze` takes the text of a file, `clognac.project/analyze` the root of a repository. They also give what the table of the command line does not show:
+
+| Metric | Meaning |
+|---|---|
+| `:ignored` | the functions that would be unhealthy, without a `#_:clognac/ignore` |
+| `:longest` | the longest function |
+| `:nesting` | the deepest nesting of `(`, `[` and `{` |
+| `:module` | the closest directory with a `deps.edn`, a `shadow-cljs.edn` or a Leiningen `project.clj`, blank for the root |
 
 ## Known limits
 
