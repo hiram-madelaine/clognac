@@ -2,7 +2,7 @@
   "An analysis in words, short enough for a status bar and its tooltip."
   (:require [clojure.string :as str]))
 
-(def in-words
+(def IN-WORDS
   "The reasons of `clognac.source/reasons`."
   {:deep "too deep", :bumpy "bumpy", :long "too long", :tangled "tangled condition"})
 
@@ -28,7 +28,7 @@
 (defn why
   "Why a function is unhealthy, and whether that is `(new)` or `(worse)`."
   [{:keys [reasons change]}]
-  (str (str/join ", " (map in-words reasons))
+  (str (str/join ", " (map IN-WORDS reasons))
        (when change (str " (" (name change) ")"))))
 
 (defn details

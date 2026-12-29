@@ -11,10 +11,14 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private year-in-seconds (* 365 24 60 60))
-(def ^:private clojure-files ["*.clj" "*.cljs" "*.cljc"])
+(def ^:private YEAR-IN-SECONDS (* 365 24 60 60))
+(def ^:private CLOJURE-FILES ["*.clj" "*.cljs" "*.cljc"])
 
-(defn- git [root & args]
+(defn- git
+  "What a Git command prints when run from `root`; throws when it fails.
+
+  Paths with accents are not escaped. `args` may end with options of `shell/sh`."
+  [root & args]
   (let [{:keys [exit out err]} (apply shell/sh "git" "-c" "core.quotepath=off" (concat args [:dir root]))]
     (if (zero? exit)
       out
@@ -22,7 +26,7 @@
 
 ;; ---------------------------------------------------------------- history
 
-(def ^:private log-format "--format=@%x09%ct%x09%aN")
+(def ^:private LOG-FORMAT "--format=@%x09%ct%x09%aN")
 
 (defn- read-line-of-log
   "Adds a line to the history; `:author` and `:recent?` are those of its commit."
@@ -67,15 +71,20 @@
   "In epoch seconds. Counted back from the last commit, not from today: same
   commit, same figures."
   [root]
-  (- (parse-long (str/trim (git root "log" "-1" "--format=%ct"))) year-in-seconds))
+  (- (parse-long (str/trim (git root "log" "-1" "--format=%ct"))) YEAR-IN-SECONDS))
 
-(defn- history [root]
-  (parse-log (apply git root "log" log-format "--numstat" "--no-renames" "--relative" "--" clojure-files)
+(defn- history
+  "What `parse-log` reads of the Clojure files under `root`, with the commits of
+  the last 12 months counted. A renamed file starts over."
+  [root]
+  (parse-log (apply git root "log" LOG-FORMAT "--numstat" "--no-renames" "--relative" "--" CLOJURE-FILES)
              (a-year-ago root)))
 
 ;; ---------------------------------------------------------------- base of the branch
 
-(defn- try-git [root & args]
+(defn- try-git
+  "Like `git`, but nil when the command fails."
+  [root & args]
   (try
     (apply git root args)
     (catch clojure.lang.ExceptionInfo _ nil)))
@@ -86,7 +95,7 @@
   (some-> (or (some #(try-git root "merge-base" "HEAD" %)
                     ["origin/HEAD" "origin/main" "origin/master" "main" "master"])
               (try-git root "rev-parse" "--verify" "HEAD"))
-          str/trim))
+          (str/trim)))
 
 (defn base-analysis
   "The analysis of a file as it was at the base of the branch.
@@ -103,7 +112,9 @@
 
 ;; ---------------------------------------------------------------- tests
 
-(defn- test-file? [path]
+(defn- test-file?
+  "Whether a file is somewhere under a `test` directory."
+  [path]
   (boolean (re-find #"(^|/)test/" path)))
 
 (defn tested-namespaces
@@ -113,9 +124,35 @@
                       (cond-> requires ns (conj (str/replace ns #"-test$" "")))))
         test-analyses))
 
+;; ---------------------------------------------------------------- modules
+
+(defn- parent
+  "The directory of a relative path, nil when it is the root."
+  [path]
+  (.getParent (io/file path)))
+
+(defn- modules
+  "The directories with a `deps.edn`, a `shadow-cljs.edn` or the `project.clj` of
+  Leiningen, nil for the root. What these files say is not read: nothing obliges
+  that of the root to name the others."
+  [root]
+  (->> [(git root "ls-files" ":(glob)**/deps.edn" ":(glob)**/shadow-cljs.edn")
+        ;; fails when there is none; a namespace may also be called `project`
+        (try-git root "grep" "-l" "^(defproject" "--" ":(glob)**/project.clj")]
+       (mapcat #(some-> % str/split-lines))
+       (into #{} (map parent))))
+
+(defn- module-of
+  "The closest directory above a file that is a module, nil when it is the root."
+  [modules file]
+  (some modules (take-while some? (iterate parent (parent file)))))
+
 ;; ---------------------------------------------------------------- entry points
 
-(defn- analyze-file [root path]
+(defn- analyze-file
+  "The analysis of a file, with its path as `:file`. One that fails has an
+  `:error` instead of metrics, so as not to stop the others."
+  [root path]
   (try
     (assoc (source/analyze (slurp (io/file root path))) :file path)
     (catch Exception e
@@ -127,22 +164,25 @@
   Adds to `clognac.source/analyze`:
   - `:commits`: over the last 12 months;
   - `:bus-factor`: see `bus-factor`, nil for a file that was never committed;
-  - `:tested?`: a test namespace requires it, or bears its name.
+  - `:tested?`: a test namespace requires it, or bears its name;
+  - `:module`: the directory of its module in a monorepo, nil for the root.
 
   A file that does not parse has an `:error` instead of metrics."
   [root]
-  (let [paths                      (remove str/blank? (str/split-lines (apply git root "ls-files" clojure-files)))
+  (let [paths                      (remove str/blank? (str/split-lines (apply git root "ls-files" CLOJURE-FILES)))
         existing                   (filter #(.exists (io/file root %)) paths)
         analyses                   (doall (pmap #(analyze-file root %) existing))
         {tests true sources false} (group-by (comp test-file? :file) analyses)
         tested                     (tested-namespaces tests)
-        {:keys [files active]}     (history root)]
+        {:keys [files active]}     (history root)
+        modules                    (modules root)]
     (for [{:keys [file ns] :as analysis} sources
           :let [{:keys [commits authors]} (files file)]]
       (-> (dissoc analysis :requires)
           (assoc :commits    (or commits 0)
                  :bus-factor (when authors (bus-factor authors active))
-                 :tested?    (contains? tested ns))))))
+                 :tested?    (contains? tested ns)
+                 :module     (module-of modules file))))))
 
 ;; ---------------------------------------------------------------- trend
 
@@ -151,9 +191,11 @@
   file takes half a minute on a large project."
   [root ids]
   (let [in (-> ^bytes (git root "cat-file" "--batch" :in (str/join "\n" ids) :out-enc :bytes)
-               ByteArrayInputStream.
-               DataInputStream.)]
-    ;; for each, a line that ends with the size, the text, and an end of line
+               (ByteArrayInputStream.)
+               (DataInputStream.))]
+    ;; for each, a line that ends with the size, the text, and an end of line.
+    ;; `readLine` is deprecated because it ignores the encoding: that line is ASCII.
+    ;; A `BufferedReader` would read ahead, into the text
     (mapv (fn [_]
             (let [size (parse-long (last (str/split (.readLine in) #" ")))
                   text (String. (.readNBytes in (int size)) "UTF-8")]
@@ -175,8 +217,8 @@
   "The files that have changed since a commit, renames followed. `:was` is their
   analysis then: that of an empty file when added, nil when it does not parse."
   [root commit]
-  (let [changes (->> (apply git root "diff" "--raw" "--no-abbrev" "--find-renames" "--relative" commit "--" clojure-files)
-                     str/split-lines
+  (let [changes (->> (apply git root "diff" "--raw" "--no-abbrev" "--find-renames" "--relative" commit "--" CLOJURE-FILES)
+                     (str/split-lines)
                      (remove str/blank?)
                      (map read-change))
         {added false existing true} (group-by (comp some? :from) changes)]
@@ -186,7 +228,9 @@
                 existing
                 (blobs root (map :blob existing))))))
 
-(defn- totals [analyses]
+(defn- totals
+  "How many `:unhealthy` functions and `:lines` these analyses have in all."
+  [analyses]
   {:unhealthy (transduce (map (comp count :unhealthy)) + 0 analyses)
    :lines     (transduce (map :lines) + 0 analyses)})
 
@@ -245,7 +289,7 @@
     (println)
     (run! println (mapcat summary/places shown))
     (println (format "\n%d of %d files have unhealthy functions" (count unhealthy) (count analyses)))
-    (some-> (summary/trend trend) println)
+    (some-> (summary/trend trend) (println))
     (doseq [{:keys [file error]} (filter :error analyses)]
       (println "not analyzed:" file "-" error))
     (shutdown-agents)))

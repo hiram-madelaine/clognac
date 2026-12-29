@@ -35,18 +35,23 @@
     (neg? trend)  :better
     :else         :same))
 
-(def filters
+(def FILTERS
   "In the order to show them.
 
   - `:label`, `:help`: its name, and what it is about when that is not enough;
   - `:values`: those of a hotspot, one per function or one for the file;
   - `:narrow`: keeps the hotspots with a value;
   - `:words`: a value in words."
-  [{:id     :violation
+  [(assoc (about-files :module)
+          :id    :module
+          :label "Module"
+          :help  "The closest directory with a deps.edn, a shadow-cljs.edn or a project.clj"
+          :words #(or % "root module"))
+   {:id     :violation
     :label  "Violation"
     :values (comp (partial mapcat :reasons) :unhealthy)
     :narrow with-reason
-    :words  summary/in-words}
+    :words  summary/IN-WORDS}
    (assoc (about-files :tested?)
           :id    :tests
           :label "Tests"
@@ -69,7 +74,7 @@
   (reduce (fn [kept {:keys [id narrow]}]
             (if (contains? chosen id) (narrow (chosen id) kept) kept))
           hotspots
-          filters))
+          FILTERS))
 
 (defn options
   "The values to choose from, `{:text :value}`, with how many functions or files
@@ -77,6 +82,12 @@
   [{:keys [id values words]} chosen hotspots]
   (for [[value n] (sort-by key (frequencies (mapcat values (narrow (dissoc chosen id) hotspots))))]
     {:text (str (words value) " (" n ")"), :value value}))
+
+(defn useful?
+  "Whether a filter is worth showing: not that of the modules when there is only one."
+  [{:keys [id values]} hotspots]
+  (or (not= :module id)
+      (< 1 (count (distinct (mapcat values hotspots))))))
 
 (defn in-words
   "What is chosen in a filter, nil when it is not used."

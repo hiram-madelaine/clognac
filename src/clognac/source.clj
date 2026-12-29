@@ -6,19 +6,19 @@
             [rewrite-clj.node :as node]
             [rewrite-clj.parser :as parser]))
 
-(def conditionals
+(def CONDITIONALS
   "Heads of the forms that branch or loop."
   #{"if" "if-not" "if-let" "if-some" "when" "when-not" "when-let" "when-some" "when-first"
     "cond" "condp" "case" "cond->" "cond->>" "for" "doseq" "loop" "while" "dotimes" "catch"})
 
-(def containers
+(def CONTAINERS
   "Heads of the forms whose elements are functions of their own.
 
   - the methods of a type or a protocol;
   - the branches of a reader conditional, `(:clj ... :cljs ...)`."
   #{"defrecord" "deftype" "extend-type" "extend-protocol" "do" ":clj" ":cljs" ":default"})
 
-(def thresholds
+(def THRESHOLDS
   "Beyond any of these, a function is unhealthy: see `reasons`.
 
   `:bump` is the levels beyond which a block of conditionals counts as a bump.
@@ -31,23 +31,23 @@
   `:entries` is not about health: beyond it, a map or a call is a table."
   {:depth 3, :bump 2, :bumps 1, :lines 70, :conditions 9, :operators 2, :operator-levels 1, :entries 14})
 
-(defn- over? [rule value] (> value (thresholds rule)))
+(defn- over? [rule value] (> value (THRESHOLDS rule)))
 
 ;; ---------------------------------------------------------------- reading nodes
 
-(def ^:private ignored-tags #{:whitespace :newline :comma :comment :uneval})
-(def ^:private collection-tags #{:list :fn :vector :map :set})
-(def ^:private transparent-tags #{:forms :reader-macro :meta})
+(def ^:private IGNORED-TAGS #{:whitespace :newline :comma :comment :uneval})
+(def ^:private COLLECTION-TAGS #{:list :fn :vector :map :set})
+(def ^:private TRANSPARENT-TAGS #{:forms :reader-macro :meta})
 
 (defn- children [n]
   (when (node/inner? n)
-    (remove (comp ignored-tags node/tag) (node/children n))))
+    (remove (comp IGNORED-TAGS node/tag) (node/children n))))
 
 (defn- head
   "The text of the first element of a list, nil for any other node."
   [n]
   (when (#{:list :fn} (node/tag n))
-    (some-> (first (children n)) node/string)))
+    (some-> (first (children n)) (node/string))))
 
 (defn- without-meta [n]
   (if (= :meta (node/tag n)) (recur (last (children n))) n))
@@ -55,13 +55,13 @@
 (defn label
   "What a form defines, `f` in `(defn f [])`, or its head: `(read [this])`."
   [n]
-  (let [named (some-> (second (children n)) without-meta)]
+  (let [named (some-> (second (children n)) (without-meta))]
     (if (and named (= :token (node/tag named)))
       (node/string named)
       (head n))))
 
 (defn- nesting [n]
-  (+ (if (collection-tags (node/tag n)) 1 0)
+  (+ (if (COLLECTION-TAGS (node/tag n)) 1 0)
      (transduce (map nesting) max 0 (children n))))
 
 ;; ---------------------------------------------------------------- functions
@@ -80,19 +80,19 @@
   (:kept (reduce (fn [{:keys [ignore?] :as state} child]
                    (cond
                      (ignore-marker? child)          (assoc state :ignore? true)
-                     (ignored-tags (node/tag child)) state
+                     (IGNORED-TAGS (node/tag child)) state
                      ignore?                         (assoc state :ignore? false)
                      :else                           (update state :kept conj child)))
                  {:kept [] :ignore? false}
                  (node/children n))))
 
 (defn functions
-  "The top-level forms, and those of the `containers`, but the ignored ones."
+  "The top-level forms, and those of the `CONTAINERS`, but the ignored ones."
   [n]
   (let [h (head n)]
     (cond
       (#{"ns" "comment"} h)                               nil
-      (or (containers h) (transparent-tags (node/tag n))) (mapcat functions (children-to-check n))
+      (or (CONTAINERS h) (TRANSPARENT-TAGS (node/tag n))) (mapcat functions (children-to-check n))
       h                                                   [n])))
 
 (defn- condition-trees
@@ -101,7 +101,7 @@
   ([n] (condition-trees n nil))
   ([n left-out]
    (let [nested (mapcat #(when-not (identical? left-out %) (condition-trees % left-out)) (children n))]
-     (if (conditionals (head n)) [(vec nested)] nested))))
+     (if (CONDITIONALS (head n)) [(vec nested)] nested))))
 
 (defn- depth [tree] (inc (transduce (map depth) max 0 tree)))
 (defn- size [tree] (inc (transduce (map size) + 0 tree)))
@@ -118,7 +118,7 @@
   a vector: `let`, `fn`, `with-open`..."
   [n]
   (or (#{"do" "try" "fn"} (head n))
-      (some->> (second (children n)) node/tag (= :vector))))
+      (some->> (second (children n)) (node/tag) (= :vector))))
 
 (defn- table?
   "Is it a map or a call with many entries? They are read one at a time."
@@ -126,7 +126,7 @@
   (case (node/tag n)
     :map  (over? :entries (quot (count (children n)) 2))
     :list (and (over? :entries (dec (count (children n))))
-               (not (conditionals (head n)))
+               (not (CONDITIONALS (head n)))
                (not (statements? n)))
     false))
 
@@ -144,7 +144,7 @@
   The props of a component, `[view {...}]`, are not one: a view is read as a whole."
   [n]
   (let [component? (and (= :vector (node/tag n))
-                        (some->> (first (children n)) node/tag (= :token)))
+                        (some->> (first (children n)) (node/tag) (= :token)))
         props?     (fn [part] (and component? (= :map (node/tag part))))]
     (mapcat (fn [part]
               (cond->> (tables part)
@@ -167,7 +167,7 @@
     (and (exceeds? (height n) (condition-trees n))
          (not-any? excuse? (tables n)))))
 
-(def ^:private tests-among
+(def ^:private TESTS-AMONG
   "By head of a branch, what picks its tests among the forms that follow."
   (merge (zipmap ["if" "if-not" "if-let" "if-some" "when" "when-not" "when-let" "when-some" "while"]
                  (repeat #(take 1 %)))
@@ -179,11 +179,11 @@
   "The tests of all the branches of a form."
   [n]
   (let [nested (mapcat branch-tests (children n))]
-    (if-let [pick (tests-among (head n))]
+    (if-let [pick (TESTS-AMONG (head n))]
       (concat (pick (rest (children n))) nested)
       nested)))
 
-(def ^:private logical #{"and" "or"})
+(def ^:private LOGICAL #{"and" "or"})
 
 (defn- operands
   "The children, but the anonymous functions: the predicate given to `some` or
@@ -199,13 +199,13 @@
   (let [h (head n)]
     (transduce (map operators) +
                (cond
-                 (logical h)      (max 0 (- (count (children n)) 2))
-                 (conditionals h) 1
+                 (LOGICAL h)      (max 0 (- (count (children n)) 2))
+                 (CONDITIONALS h) 1
                  :else            0)
                (operands n))))
 
 (defn- operator-levels [n]
-  (+ (if (logical (head n)) 1 0)
+  (+ (if (LOGICAL (head n)) 1 0)
      (transduce (map operator-levels) max 0 (operands n))))
 
 (defn reasons
@@ -270,8 +270,8 @@
         form      (ns-form root)
         functions (map function-metrics (functions root))
         code      (remove :data? functions)]
-    {:ns        (some-> form label)
-     :requires  (some-> form requires)
+    {:ns        (some-> form (label))
+     :requires  (some-> form (requires))
      :lines     (count (remove str/blank? (str/split-lines text)))
      :nesting   (nesting root)
      :longest   (when (seq code) (dissoc (apply max-key :lines code) :data? :reasons))
