@@ -2,6 +2,7 @@
   "The health of the file being read, in the status bar and in the gutter."
   (:require [clognac.intellij.gutter :as gutter]
             [clognac.intellij.popup :as popup]
+            [clognac.intellij.settings :as settings]
             [clognac.project :as project]
             [clognac.source :as source]
             [clognac.summary :as summary]
@@ -37,12 +38,13 @@
 (defn- analyze
   "The analysis of the text of a file, compared to the base of the branch when
   there is one."
-  [^VirtualFile file text]
+  [project ^VirtualFile file text]
   (try
-    (let [analysis (source/analyze text)
-          base     (when (.isInLocalFileSystem file)
-                     (project/base-analysis (.getPath file)))]
-      (cond-> analysis base (source/compare-with base)))
+    (binding [source/*thresholds* (settings/thresholds project)]
+      (let [analysis (source/analyze text)
+            base     (when (.isInLocalFileSystem file)
+                       (project/base-analysis (.getPath file)))]
+        (cond-> analysis base (source/compare-with base))))
     (catch Exception e
       {:error (ex-message e)})))
 
@@ -78,7 +80,7 @@
           {:run-fn #(when-let [document (.getDocument (FileDocumentManager/getInstance) file)]
                       [document (.getText document) (.getModificationStamp document)])})]
     (when document
-      (let [analysis (analyze file text)]
+      (let [analysis (analyze project file text)]
         (when (= stamp (.getModificationStamp document))
           (.debug logger (str (.getName file) " - " (summary/status analysis)))
           (swap! state keep-analysis file analysis)
@@ -161,6 +163,7 @@
                  (when (= file (:file @state))
                    (schedule! project alarm state status-bar TYPING-DELAY)))))
            ^Disposable this)
+          (settings/on-change! project this #(schedule! project alarm state status-bar 0))
           (select)
           (.executeOnPooledThread (ApplicationManager/getApplication)
                                   ^Runnable #(load-project! project state status-bar))))

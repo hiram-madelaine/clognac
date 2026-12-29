@@ -3,7 +3,9 @@
   that `HotspotsToolWindow` declares."
   (:require [clognac.filters :as filters]
             [clognac.intellij.popup :as popup]
+            [clognac.intellij.settings :as settings]
             [clognac.project :as project]
+            [clognac.source :as source]
             [clognac.summary :as summary]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -19,7 +21,8 @@
            [com.intellij.openapi.vfs LocalFileSystem VirtualFile]
            [com.intellij.openapi.wm ToolWindow]
            [com.intellij.pom Navigatable]
-           [com.intellij.ui ScrollPaneFactory SimpleColoredComponent SimpleTextAttributes TreeSpeedSearch]
+           [com.intellij.ui EditorNotificationPanel EditorNotificationPanel$Status ScrollPaneFactory
+            SimpleColoredComponent SimpleTextAttributes TreeSpeedSearch]
            [com.intellij.ui.components ActionLink]
            [com.intellij.ui.content ContentFactory]
            [com.intellij.ui.treeStructure Tree]
@@ -151,11 +154,13 @@
 (defn- reveal!
   "Expands a file in the tree and selects it, without taking the focus. Does nothing
   when it is not there: no file, a healthy one, or one that the filters leave out.
+  Nor when the settings say not to.
 
   When one of its functions is selected, it stays so: going to a function from
   the tree also selects its file in the editor."
   [project ^Tree tree file]
-  (when-let [path (when file (path-to project tree file))]
+  (when-let [path (when (and file (settings/follow-editor? project))
+                    (path-to project tree file))]
     (.expandPath tree path)
     (when-not (.isDescendant path (.getSelectionPath tree))
       (TreeUtil/selectPaths tree ^List (list path)))))
@@ -169,12 +174,30 @@
                   (reify FileEditorManagerListener
                     (selectionChanged [_ event] (reveal! project tree (.getNewFile event)))))))
 
+;; ---------------------------------------------------------------- outdated
+
+(defn- outdated-banner
+  "Offers to `refresh` the hotspots."
+  ^EditorNotificationPanel [refresh]
+  (doto (EditorNotificationPanel. EditorNotificationPanel$Status/Warning)
+    (.setText "The thresholds have changed")
+    (.createActionLabel "Refresh" ^Runnable refresh)))
+
+(defn- show-outdated!
+  "Shows the banner when the thresholds are no longer those of the last analysis.
+  Not while another one is running: its end tells whether they changed meanwhile."
+  [project ^Component banner {:keys [running? thresholds]}]
+  (.setVisible banner (and (not running?)
+                           (some? thresholds)
+                           (not= thresholds (settings/thresholds project)))))
+
 ;; ---------------------------------------------------------------- state
 
 ;; The state of a tool window, only changed from the UI thread, holds:
 ;; - `:hotspots`: those of the last analysis, whatever the filters;
 ;; - `:trend`: a line on the last 12 months of the project, nil when it is younger;
 ;; - `:message`: what to show without any;
+;; - `:thresholds`: those of the last analysis, nil before the first one;
 ;; - `:running?`: is there an analysis under way?
 ;; - `:chosen`: what the filters keep, see `clognac.filters`.
 
@@ -216,13 +239,14 @@
 (defn- show-changes!
   "Shows the state each time it changes. The tree is only filled again when its
   rows change: that collapses its files, but the one being read."
-  [project tree links trend state]
+  [project tree links trend banner state]
   (add-watch state ::show
              (fn [_ _ before after]
                (when (not= (map before [:hotspots :chosen]) (map after [:hotspots :chosen]))
                  (show-hotspots! tree links after)
                  (reveal! project tree (first (.getSelectedFiles (FileEditorManager/getInstance project)))))
                (show-trend! trend after)
+               (show-outdated! project banner after)
                (show-progress! tree after))))
 
 ;; ---------------------------------------------------------------- actions
@@ -273,10 +297,11 @@
       (tasks/run-background-task!
        project "Clognac: looking for hotspots"
        (fn [^ProgressIndicator _]
-         (let [analyzed (analyze root)]
+         (let [thresholds (settings/thresholds project)
+               analyzed   (binding [source/*thresholds* thresholds] (analyze root))]
            (app/invoke-later!
             {:invoke-fn #(when-not (.isDisposed project)
-                           (swap! state merge analyzed {:running? false}))})))))))
+                           (swap! state merge analyzed {:thresholds thresholds, :running? false}))})))))))
 
 (defn create!
   "Fills the tool window, the first time it opens."
@@ -286,17 +311,22 @@
         links   (doall (filter-links state))
         trend   (doto (JLabel.)
                   (.setBorder (JBUI$Borders/empty 4 8)))
+        banner  (outdated-banner #(refresh! project state))
         actions (CommonActionsManager/getInstance)
         refresh (DumbAwareAction/create "Refresh" AllIcons$Actions/Refresh
                                         (reify Consumer
                                           (consume [_ _] (refresh! project state))))
-        panel   (doto (JBUI$Panels/simplePanel (ScrollPaneFactory/createScrollPane tree true))
+        listed  (doto (JBUI$Panels/simplePanel (ScrollPaneFactory/createScrollPane tree true))
+                  (.addToTop banner))
+        panel   (doto (JBUI$Panels/simplePanel listed)
                   (.addToTop (filter-bar links))
                   (.addToBottom trend))
         content (.createContent (ContentFactory/getInstance) panel nil false)]
     (show-hotspots! tree links @state)
     (show-trend! trend @state)
-    (show-changes! project tree links trend state)
+    (show-outdated! project banner @state)
+    (show-changes! project tree links trend banner state)
+    (settings/on-change! project (.getDisposable tool-window) #(show-outdated! project banner @state))
     (.setRootVisible tree false)
     (.setShowsRootHandles tree true)
     (.setCellRenderer tree (HotspotRenderer. render!))
