@@ -104,10 +104,10 @@
 
 (deftest file-metrics
   (let [text "(ns ^:meta a.b\n  (:require [a.c :as c]\n            #?(:clj [a.d])))\n\n(def data\n [1\n  2\n  3])\n(defn f [x]\n  {:x [x]})\n"]
-    (is (= {:ns "a.b", :lines 9, :nesting 4, :longest {:name "f" :line 9 :lines 2}, :unhealthy []}
+    (is (= {:ns "a.b", :lines 9, :nesting 4, :longest {:name "f" :line 9 :lines 2}, :unhealthy [], :ignored []}
            (dissoc (source/analyze text) :requires)))
     (is (every? (:requires (source/analyze text)) ["a.c" "a.d"]))
-    (is (= {:ns nil :requires nil :lines 0 :nesting 0 :longest nil :unhealthy []} (source/analyze "")))
+    (is (= {:ns nil :requires nil :lines 0 :nesting 0 :longest nil :unhealthy [] :ignored []} (source/analyze "")))
     (is (thrown? Exception (source/analyze "(defn f [")))))
 
 (deftest compare-with
@@ -157,3 +157,23 @@
     (testing "in a container"
       (is (= 1 (unhealthy (str "(do #_:clognac/ignore " deep " " deep ")"))))
       (is (= 0 (unhealthy (str "#_:clognac/ignore (do " deep " " deep ")")))))))
+
+(deftest newly-ignored-functions
+  (let [deep    #(str "(defn " % " [] (when a (if b (if c (if d 1)))))\n")
+        ignore  "#_:clognac/ignore "
+        ignored (fn [before after]
+                  (map (juxt :name :line :change (comp (partial map :change) :places))
+                       (:ignored (source/compare-with (source/analyze after) (source/analyze before)))))]
+    (is (= [["f" 1 :ignored [:ignored]]] (ignored (deep "f") (str ignore (deep "f")))))
+    (is (= [] (ignored (str ignore (deep "f")) (str ignore (deep "f")))))
+    (testing "is not fixed"
+      (is (= 1 (:fixed (source/compare-with (source/analyze (str ignore (deep "f")))
+                                            (source/analyze (str (deep "f") (deep "g"))))))))
+    (testing "a healthy one hides nothing"
+      (is (= [] (ignored "" (str ignore "(defn f [] 1)")))))
+    (testing "one more of the same name"
+      (is (= [["f" 2 :ignored [:ignored]]]
+             (ignored (str ignore (deep "f")) (str ignore (deep "f") ignore (deep "f"))))))
+    (testing "in a container, or with it"
+      (is (= ["f"] (map first (ignored "" (str "(do " ignore (deep "f") (deep "g") ")")))))
+      (is (= ["f" "g"] (map first (ignored "" (str ignore "(do " (deep "f") (deep "g") ")"))))))))

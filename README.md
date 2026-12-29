@@ -35,6 +35,42 @@ Both stop at 30 files. The last lines are about the whole project, and tell whet
 
 Nothing to configure, and the project is only read, never loaded.
 
+## On a branch
+
+With `--check`, it only prints what got worse since the branch left the main one, committed or not, and exits with 1 if anything did: for CI, a Git hook, or a coding agent.
+
+```shell
+clojure -M -m clognac.project --check path/to/a/git/repository
+```
+
+```text
+src/a/foo.clj:47: parse-order: too deep (6) (worse)
+src/a/foo.clj:121: total: tangled condition (3) (new)
+src/a/bar.clj:12: routes: too long (90) (ignored)
+5 changed files since 5521a35: 2 got worse, 1 unhealthy function fixed
+```
+
+What was already unhealthy passes, as long as it does not get worse. Two more things do not pass:
+
+* a new `#_:clognac/ignore` before an unhealthy function: it is not a repair, someone has to agree. Once merged, it is no longer reported;
+* a file that does not parse.
+
+It exits with 2 when there is nothing to compare to, such as in a clone without its history. This is the default of GitHub Actions: ask for all of it.
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+```
+
+The main branch is `origin/HEAD`, `main` or `master`. For another one: `git remote set-head origin develop`, in CI too, after the checkout. On the main branch itself, only what is not pushed yet is checked.
+
+A hook of Claude Code only blocks on 2, and only reads the errors:
+
+```shell
+clojure -M -m clognac.project --check >&2 || exit 2
+```
+
 ## In IntelliJ
 
 The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. On a branch, it also tells what you changed since you left the main one: `3 unhealthy (+1 -2)` means one more unhealthy function and two fixed, and the list marks those that are new or worse: with one more reason, or a measure that grew, the number of lines aside. It follows the file being read, and its changes one second after the last keystroke.
@@ -81,6 +117,7 @@ In the file (`clognac.source`):
 | Metric | Meaning |
 |---|---|
 | `:unhealthy` | the functions that break one of the rules below, with their line, the reasons and the measure of each, and the lines to blame |
+| `:ignored` | those that would be unhealthy, without a `#_:clognac/ignore` |
 | `:longest` | the longest function |
 | `:nesting` | the deepest nesting of `(`, `[` and `{` |
 | `:lines` | the lines that are not blank |
@@ -119,6 +156,7 @@ The thresholds are absolute: the health of a namespace does not depend on that o
 * `:tested?` says that a test loads the namespace, not that it covers it.
 * The tests are the files under a `test` directory.
 * A renamed file starts a new history. `:trend` follows it, as long as Git recognizes it.
+* `--check` compares a function to the worst it had: one more tangled test, no worse than the first, is not seen. An unhealthy function that is renamed, moved to another file, or no longer ignored, is new. The tests are not checked, nor a file that did not parse before.
 * `:trend` counts the unhealthy functions: one that gets worse, or is replaced by another, does not change it. It is blank when the project is younger than a year, or when a version of the file does not parse.
 
 ## Development
