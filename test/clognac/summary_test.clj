@@ -6,11 +6,11 @@
 (deftest summary
   (let [analysis (source/analyze "(ns a)\n(defn f [] (when a (if b (if c 1))) (when a (if b (if c (if d 1)))))")]
     (is (= "Clognac: 1 unhealthy" (summary/status analysis)))
-    (is (= ["f, line 2: too deep, bumpy"] (summary/details analysis)))
-    (let [compared (source/compare-with analysis {:unhealthy [{:name "g" :reasons [:deep]}]})]
+    (is (= ["f, line 2: too deep (4), bumpy (2)"] (summary/details analysis)))
+    (let [compared (source/compare-with analysis {:unhealthy [{:name "g" :reasons {:deep 4}}]})]
       (is (= "Clognac: 1 unhealthy (+1 -1)" (summary/status compared)))
-      (is (= ["f, line 2: too deep, bumpy (new)"] (summary/details compared)))
-      (is (= "too deep, bumpy (new)" (summary/why (first (:unhealthy compared)))))))
+      (is (= ["f, line 2: too deep (4), bumpy (2) (new)"] (summary/details compared)))
+      (is (= "too deep (4), bumpy (2) (new)" (summary/why (first (:unhealthy compared)))))))
   (is (= "Clognac: healthy (-2)" (summary/status {:unhealthy [] :fixed 2})))
   (is (= "Clognac: healthy" (summary/status (source/analyze "(ns a)"))))
   (is (= "Clognac: unreadable" (summary/status {:error "EOF"})))
@@ -42,7 +42,7 @@
   (is (= "1 commit in 12 months, tested" (summary/context {:commits 1 :tested? true :trend 0}))))
 
 (deftest places
-  (is (= ["src/a.clj:2: f: too deep, bumpy" "src/a.clj:9: g: tangled condition"]
-         (summary/places {:file "src/a.clj" :unhealthy [{:name "f" :line 2 :reasons [:deep :bumpy]}
-                                                        {:name "g" :line 9 :reasons [:tangled]}]})))
+  (is (= ["src/a.clj:2: f: too deep (6), too long (389)" "src/a.clj:9: g: tangled condition (3)"]
+         (summary/places {:file "src/a.clj" :unhealthy [{:name "f" :line 2 :reasons {:deep 6 :long 389}}
+                                                        {:name "g" :line 9 :reasons {:tangled 3}}]})))
   (is (empty? (summary/places {:file "src/a.clj" :unhealthy []}))))

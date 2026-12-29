@@ -13,7 +13,7 @@
 
 (deftest unhealthy-functions
   (testing "several bumps, a single one is fine"
-    (is (= [["f" 2 [:bumpy]]] (unhealthy "(ns a)\n(defn f [] " BUMP BUMP ")")))
+    (is (= [["f" 2 {:bumpy 2}]] (unhealthy "(ns a)\n(defn f [] " BUMP BUMP ")")))
     (is (= [] (unhealthy "(defn f [] " BUMP TWO-LEVELS ")"))))
   (testing "two levels are not a bump: a guard in a loop, an optional element of a view"
     (is (= [] (unhealthy "(defn f [] " TWO-LEVELS TWO-LEVELS TWO-LEVELS ")"))))
@@ -21,24 +21,24 @@
     (is (= [] (unhealthy "(defn f [] " BUMP " \"" BUMP "\" #_" BUMP ") ; " BUMP)))
     (is (= [] (unhealthy "(comment " BUMP BUMP ")"))))
   (testing "too deep, whatever the metadata before the name"
-    (is (= [["g" 1 [:deep]]] (unhealthy "(defn- ^:export ^{:doc \"a b\"} g [] (if a (if b (if c (if d 1)))))"))))
+    (is (= [["g" 1 {:deep 4}]] (unhealthy "(defn- ^:export ^{:doc \"a b\"} g [] (if a (if b (if c (if d 1)))))"))))
   (testing "long, with many conditionals"
-    (is (= [["f" 1 [:long]]] (unhealthy "(defn f [] " (long-body 10) ")")))
+    (is (= [["f" 1 {:long 80}]] (unhealthy "(defn f [] " (long-body 10) ")")))
     (is (= [] (unhealthy "(defn f [] " TWO-LEVELS (long-body 7) ")"))))
   (testing "long, with few conditionals but a bump"
-    (is (= [["f" 1 [:long]]] (unhealthy "(defn f [] " BUMP (long-body 1) ")"))))
+    (is (= [["f" 1 {:long 71}]] (unhealthy "(defn f [] " BUMP (long-body 1) ")"))))
   (testing "a def is data: its bumps and its lines do not count, its depth does"
     (is (= [] (unhealthy "(def table [" BUMP BUMP (long-body 10) "])")))
-    (is (= [["t" 1 [:deep]]] (unhealthy "(def t (if a (if b (if c (if d 1)))))"))))
+    (is (= [["t" 1 {:deep 4}]] (unhealthy "(def t (if a (if b (if c (if d 1)))))"))))
   (testing "an anonymous function counts in the one that holds it"
-    (is (= [["f" 1 [:bumpy]]] (unhealthy "(defn f [] #" BUMP " " BUMP ")")))))
+    (is (= [["f" 1 {:bumpy 2}]] (unhealthy "(defn f [] #" BUMP " " BUMP ")")))))
 
 (deftest long-tables
   (let [entry     "(when a\n1\n2\n3\n4)"
         row       (fn [n] (str/join "\n" (repeat n (str ":k " entry))))
         rows      (row 15)
         values    (str/join "\n" (repeat 15 entry))
-        too-long? (fn [& code] (= [["f" 1 [:long]]] (unhealthy "(defn f [] " (apply str code) ")")))]
+        too-long? (fn [& code] (= [[:long]] (map (comp keys last) (unhealthy "(defn f [] " (apply str code) ")"))))]
     (testing "a map, wherever it is, or a call"
       (doseq [table [["{" rows "}"] ["(let [t {" rows "}] t)"] ["#:a{" rows "}"] ["(merge " values ")"]]]
         (is (not (apply too-long? table)) (first table))))
@@ -58,31 +58,33 @@
       (is (too-long? "(let) [] () " (long-body 10))))))
 
 (deftest tangled-conditions
-  (let [reasons (fn [& code] (mapcat last (unhealthy "(defn f [] " (apply str code) ")")))
+  (let [reasons (fn [& code] (into {} (map last) (unhealthy "(defn f [] " (apply str code) ")")))
         tangled "(or a (and b c d))"]
     (testing "the test of any branch"
       (doseq [branch [["(if " " 1 2)"] ["(when-let [x " "] x)"] ["(cond a 1 " " 2)"] ["(cond-> x " " inc)"]]]
-        (is (= [:tangled] (reasons (first branch) tangled (second branch))) (first branch))))
+        (is (= {:tangled 3} (reasons (first branch) tangled (second branch))) (first branch))))
+    (testing "measured by the worst one, not by a longer one that is flat"
+      (is (= {:tangled 4} (reasons "(if " tangled " 1 2) (if (or a (and b c d e)) 1 2) (if (and a b c d e f g) 1 2)"))))
     (testing "flat, or short"
-      (is (= [] (reasons "(if (and a b c d e) 1 2)")))
-      (is (= [] (reasons "(if (or a (and b c)) 1 2)"))))
+      (is (= {} (reasons "(if (and a b c d e) 1 2)")))
+      (is (= {} (reasons "(if (or a (and b c)) 1 2)"))))
     (testing "a conditional in the test counts as an operator"
-      (is (= [:tangled] (reasons "(if (or false (or (< n 10) (pos? (when (even? n) (dec n))))) n (inc n))"))))
+      (is (= {:tangled 3} (reasons "(if (or false (or (< n 10) (pos? (when (even? n) (dec n))))) n (inc n))"))))
     (testing "an anonymous function in the test is read on its own"
       (doseq [f ["#(and (p %) (q %))" "(fn [x] (and (p x) (q x)))"]]
-        (is (= [] (reasons "(if (or a b (some " f " xs)) 1 2)")) f)
-        (is (= [:tangled] (reasons "(if (or a (and b c (some " f " xs))) 1 2)")) f)))
+        (is (= {} (reasons "(if (or a b (some " f " xs)) 1 2)")) f)
+        (is (= {:tangled 3} (reasons "(if (or a (and b c (some " f " xs))) 1 2)")) f)))
     (testing "outside of a test"
-      (is (= [] (reasons tangled "(if a " tangled " 2) (cond a " tangled ") (cond-> " tangled " a inc)"))))
+      (is (= {} (reasons tangled "(if a " tangled " 2) (cond a " tangled ") (cond-> " tangled " a inc)"))))
     (testing "in a def too"
-      (is (= [["t" 1 [:tangled]]] (unhealthy "(def t {:a (if " tangled " 1 2)})"))))))
+      (is (= [["t" 1 {:tangled 3}]] (unhealthy "(def t {:a (if " tangled " 1 2)})"))))))
 
 (deftest functions-in-containers
   (testing "each method stands for itself"
     (is (= [] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " BUMP ")\n (store [_] " BUMP "))")))
-    (is (= [["fetch" 3 [:bumpy]]] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " BUMP BUMP "))"))))
+    (is (= [["fetch" 3 {:bumpy 2}]] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " BUMP BUMP "))"))))
   (testing "a reader conditional is not a function"
-    (is (= [["g" 3 [:bumpy]]]
+    (is (= [["g" 3 {:bumpy 2}]]
            (unhealthy "#?(:clj (defn f [] " BUMP ")\n :cljs (do (defn f [] " BUMP ")\n (defn g [] " BUMP BUMP ")))")))))
 
 (deftest file-metrics
@@ -95,7 +97,7 @@
 
 (deftest compare-with
   (let [changes (fn [before after]
-                  (let [functions (fn [pairs] {:unhealthy (for [[n reasons] pairs] {:name n :reasons reasons})})
+                  (let [functions (fn [pairs] {:unhealthy (for [[n reasons] pairs] {:name n :reasons (zipmap reasons (repeat 9))})})
                         compared  (source/compare-with (functions after) (functions before))]
                     [(map :change (:unhealthy compared)) (:fixed compared)]))]
     (is (= [[nil] 0] (changes [["f" [:deep]]] [["f" [:deep]]])))

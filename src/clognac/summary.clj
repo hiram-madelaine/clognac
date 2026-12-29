@@ -26,9 +26,10 @@
     :else              (str "Clognac: " (count unhealthy) " unhealthy" (changes analysis))))
 
 (defn why
-  "Why a function is unhealthy, and whether that is `(new)` or `(worse)`."
+  "Why a function is unhealthy, `too deep (6)`, and whether that is `(new)` or
+  `(worse)`."
   [{:keys [reasons change]}]
-  (str (str/join ", " (map IN-WORDS reasons))
+  (str (str/join ", " (for [[reason measure] reasons] (str (IN-WORDS reason) " (" measure ")")))
        (when change (str " (" (name change) ")"))))
 
 (defn details

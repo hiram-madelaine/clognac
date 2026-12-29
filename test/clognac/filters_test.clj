@@ -2,9 +2,9 @@
   (:require [clognac.filters :as filters]
             [clojure.test :refer [deftest is testing]]))
 
-(def ^:private DEEP {:name "f" :reasons [:deep]})
-(def ^:private BOTH {:name "g" :reasons [:deep :bumpy]})
-(def ^:private TANGLED {:name "h" :reasons [:tangled]})
+(def ^:private DEEP {:name "f" :reasons {:deep 4}})
+(def ^:private BOTH {:name "g" :reasons {:deep 5 :bumpy 2}})
+(def ^:private TANGLED {:name "h" :reasons {:tangled 3}})
 
 (def ^:private HOTSPOTS
   [{:file "a" :module nil     :commits 9 :tested? true  :bus-factor 1   :trend 2   :unhealthy [TANGLED BOTH TANGLED]}

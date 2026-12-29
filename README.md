@@ -19,11 +19,11 @@ git clone https://github.com/hiram-madelaine/clognac.git && cd clognac
 clojure -M -m clognac.project path/to/a/git/repository
 ```
 
-It prints the files with unhealthy functions, those that have the most first, then those that change the most. Under this table, each of these functions has its line, with the reasons:
+It prints the files with unhealthy functions, those that have the most first, then those that change the most. Under this table, each of these functions has its line, with the reasons and the measure of each:
 
 ```text
-src/a/foo.clj:42: parse-order: too deep, bumpy
-src/a/foo.clj:118: total: tangled condition
+src/a/foo.clj:42: parse-order: too deep (6), bumpy (2)
+src/a/foo.clj:118: total: tangled condition (3)
 ```
 
 Both stop at 30 files. The last lines are about the whole project, and tell whether it declines or only grows:
@@ -69,7 +69,7 @@ clj-kondo --lint "$(clojure -A:clognac -Spath)" --copy-configs --skip-lint
 ```
 
 ```text
-src/a/foo.clj:42:7: warning: parse-order: too deep, bumpy
+src/a/foo.clj:42:7: warning: parse-order: too deep (6), bumpy (2)
 ```
 
 To leave a function out, write `#_{:clj-kondo/ignore [:clognac/unhealthy]}` before it: the hook does not see `#_:clognac/ignore`. Set the level of `:clognac/unhealthy` under `:linters`, as for any other.
@@ -80,7 +80,7 @@ In the file (`clognac.source`):
 
 | Metric | Meaning |
 |---|---|
-| `:unhealthy` | the functions that break one of the rules below, with their line and the reasons |
+| `:unhealthy` | the functions that break one of the rules below, with their line, the reasons and the measure of each |
 | `:longest` | the longest function |
 | `:nesting` | the deepest nesting of `(`, `[` and `{` |
 | `:lines` | the lines that are not blank |
@@ -101,6 +101,8 @@ A function is unhealthy when it is:
 * `:bumpy`: more than one block with at least 3 levels of conditionals, one after the other;
 * `:long`: more than 70 lines, with such a block or more than 9 conditionals. A table is read one entry at a time: when a map or a call of at least 15 entries takes half of the function, each entry is judged alone, and so is the function without the table;
 * `:tangled`: a branch whose test has more than 2 logical operators, with an `and` or an `or` inside another. `(and a b c)` has 2, and a conditional in the test counts as one. What is inside an anonymous function, such as the predicate of a `some`, does not count. Give the condition a name.
+
+The measure of a reason, 6 in `too deep (6)`, is the number of levels, of blocks, of lines, or of operators in the worst test.
 
 To leave a function out, write `#_:clognac/ignore` before it, as you would with clj-kondo.
 
