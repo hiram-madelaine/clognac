@@ -43,7 +43,7 @@ A small glass in the gutter marks the first line of each unhealthy function; its
 
 The last line of the tooltip is about the file in the project: `42 commits in 12 months, 1 author knows half of it, not tested`. It dates from the opening of the project.
 
-The *Clognac* tool window, on the left or from *Tools | Clognac: Hotspots*, lists the files of the project with unhealthy functions, those that have the most first, then those that change the most. Under each file: its commits, authors and tests, how many more or fewer unhealthy functions it has than a year ago, then these functions, with the reasons. Below the list, a line compares the project to what it was a year ago. Double-click a function, or press Enter, to go to it; type to search the files and the functions. Four filters, above the list, add up: *Violation* only keeps the functions that are too deep, bumpy, too long or tangled; *Tests*, the files that are tested or not; *Authors*, those that so many active authors know half of; *Trend*, those that are getting worse or better: they have more or fewer unhealthy functions than a year ago, when they already existed. They only offer what the project has, and a cross clears each one. The project is analyzed when the tool window first opens, then with its *Refresh* button, on what is saved.
+The *Clognac* tool window, on the left or from *Tools | Clognac: Hotspots*, lists the files of the project with unhealthy functions, those that have the most first, then those that change the most. Under each file: its commits, authors and tests, how many more or fewer unhealthy functions it has than a year ago, then these functions, with the reasons. Below the list, a line compares the project to what it was a year ago. Double-click a function, or press Enter, to go to it; type to search the files and the functions. Five filters, above the list, add up: *Module*, in a monorepo, only keeps the files of one module; *Violation*, the functions that are too deep, bumpy, too long or tangled; *Tests*, the files that are tested or not; *Authors*, those that so many active authors know half of; *Trend*, those that are getting worse or better: they have more or fewer unhealthy functions than a year ago, when they already existed. They only offer what the project has, and a cross clears each one. The project is analyzed when the tool window first opens, then with its *Refresh* button, on what is saved.
 
 To build the plugin, with Java 17:
 
@@ -92,6 +92,7 @@ In the project (`clognac.project`):
 | `:commits` | commits over the last 12 months |
 | `:bus-factor` | how many active authors gather half of the lines, 0 when the knowledge is gone |
 | `:tested?` | a test namespace requires it, or bears its name followed by `-test` |
+| `:module` | the closest directory with a `deps.edn`, a `shadow-cljs.edn` or a Leiningen `project.clj`, blank for the root |
 | `:trend` | how many more unhealthy functions than 12 months before the last commit, all of them for a new file |
 
 A function is unhealthy when it is:

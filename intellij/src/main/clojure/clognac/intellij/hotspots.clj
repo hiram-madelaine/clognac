@@ -129,6 +129,8 @@
     (.setText choose (or words (:label by)))
     (.setForeground choose (if words (UIUtil/getLabelForeground) (UIUtil/getContextHelpForeground)))
     (.setEnabled choose (boolean (seq (filters/options by chosen hotspots))))
+    ;; still there when it is used, to clear it
+    (.setVisible (.getParent choose) (or (some? words) (filters/useful? by hotspots)))
     (.setVisible clear (some? words))))
 
 (defn- show-hotspots!

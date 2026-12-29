@@ -113,6 +113,27 @@
                       (cond-> requires ns (conj (str/replace ns #"-test$" "")))))
         test-analyses))
 
+;; ---------------------------------------------------------------- modules
+
+(defn- parent [path]
+  (.getParent (io/file path)))
+
+(defn- modules
+  "The directories with a `deps.edn`, a `shadow-cljs.edn` or the `project.clj` of
+  Leiningen, nil for the root. What these files say is not read: nothing obliges
+  that of the root to name the others."
+  [root]
+  (->> [(git root "ls-files" ":(glob)**/deps.edn" ":(glob)**/shadow-cljs.edn")
+        ;; fails when there is none; a namespace may also be called `project`
+        (try-git root "grep" "-l" "^(defproject" "--" ":(glob)**/project.clj")]
+       (mapcat #(some-> % str/split-lines))
+       (into #{} (map parent))))
+
+(defn- module-of
+  "The closest directory above a file that is a module, nil when it is the root."
+  [modules file]
+  (some modules (take-while some? (iterate parent (parent file)))))
+
 ;; ---------------------------------------------------------------- entry points
 
 (defn- analyze-file [root path]
@@ -127,7 +148,8 @@
   Adds to `clognac.source/analyze`:
   - `:commits`: over the last 12 months;
   - `:bus-factor`: see `bus-factor`, nil for a file that was never committed;
-  - `:tested?`: a test namespace requires it, or bears its name.
+  - `:tested?`: a test namespace requires it, or bears its name;
+  - `:module`: the directory of its module in a monorepo, nil for the root.
 
   A file that does not parse has an `:error` instead of metrics."
   [root]
@@ -136,13 +158,15 @@
         analyses                   (doall (pmap #(analyze-file root %) existing))
         {tests true sources false} (group-by (comp test-file? :file) analyses)
         tested                     (tested-namespaces tests)
-        {:keys [files active]}     (history root)]
+        {:keys [files active]}     (history root)
+        modules                    (modules root)]
     (for [{:keys [file ns] :as analysis} sources
           :let [{:keys [commits authors]} (files file)]]
       (-> (dissoc analysis :requires)
           (assoc :commits    (or commits 0)
                  :bus-factor (when authors (bus-factor authors active))
-                 :tested?    (contains? tested ns))))))
+                 :tested?    (contains? tested ns)
+                 :module     (module-of modules file))))))
 
 ;; ---------------------------------------------------------------- trend
 

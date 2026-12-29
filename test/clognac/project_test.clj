@@ -76,6 +76,24 @@
     (testing "a file that does not parse does not stop the others"
       (is (string? (:error (by-file "src/a/broken.clj")))))))
 
+(deftest modules
+  (let [root    (repository "main" {"deps.edn"                    "{}"
+                                    "scripts/a.clj"               "(ns a)"
+                                    "back/deps.edn"               "{}"
+                                    "back/src/b.clj"              "(ns b)"
+                                    "back/src/project.clj"        "(ns project)\n(def lein \"(defproject\")"
+                                    "back/import/shadow-cljs.edn" "{}"
+                                    "back/import/src/c.cljs"      "(ns c)"
+                                    "back-office/src/d.clj"       "(ns d)"
+                                    "old/project.clj"             "(defproject old \"1\")"
+                                    "old/src/e.clj"               "(ns e)"})
+        modules #(into {} (map (juxt :ns :module)) (project/analyze %))]
+    (testing "the closest one; a namespace called project does not make one"
+      (is (= {"a" nil, "b" "back", "project" "back", "c" "back/import", "d" nil, "e" "old"}
+             (dissoc (modules root) nil))))
+    (testing "from a directory of the repository"
+      (is (= {"b" nil, "project" nil, "c" "import"} (modules (io/file root "back")))))))
+
 (deftest base-analysis
   (let [root (repository "main" {"src/a.clj" "(ns before)" "src/broken.clj" "(ns broken"})
         base #(project/base-analysis (io/file root %))]
