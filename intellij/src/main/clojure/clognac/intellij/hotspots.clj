@@ -85,7 +85,7 @@
 (defn- filter-links
   "For each filter, `:choose` lists its values and `:clear` stops using it."
   [state]
-  (for [{:keys [id label help] :as by} filters/filters
+  (for [{:keys [id label help] :as by} filters/FILTERS
         :let [options #(filters/options by (:chosen @state) (:hotspots @state))
               choose! #(swap! state assoc-in [:chosen id] (:value %))]]
     {:by     by
@@ -121,7 +121,7 @@
   (.setPaintBusy tree (boolean running?))
   (.setText (.getEmptyText tree) (if (and (seq chosen) (seq hotspots))
                                    (str "No unhealthy function: "
-                                        (str/join ", " (keep #(filters/in-words % chosen) filters/filters)))
+                                        (str/join ", " (keep #(filters/in-words % chosen) filters/FILTERS)))
                                    message)))
 
 (defn- show-filter! [{:keys [by ^ActionLink choose ^ActionLink clear]} {:keys [hotspots chosen]}]
@@ -136,7 +136,7 @@
 (defn- show-hotspots!
   "Fills the tree with the hotspots that pass the filters, and updates these."
   [^Tree tree links {:keys [hotspots chosen] :as state}]
-  (.setModel tree (tree-model (summary/in-words (:violation chosen) "unhealthy")
+  (.setModel tree (tree-model (summary/IN-WORDS (:violation chosen) "unhealthy")
                               (filters/narrow chosen hotspots)))
   (run! #(show-filter! % state) links))
 
@@ -162,7 +162,7 @@
 (defn- selected-place
   "Where the selected row leads, nil without a selection."
   ^Navigatable [^Project project ^Tree tree]
-  (when-let [{:keys [file line]} (some-> (.getSelectionPath tree) row-at)]
+  (when-let [{:keys [file line]} (some-> (.getSelectionPath tree) (row-at))]
     (when-let [virtual-file (.findFileByPath (LocalFileSystem/getInstance) (str (.getBasePath project) "/" file))]
       (popup/place project virtual-file line))))
 

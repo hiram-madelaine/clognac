@@ -35,7 +35,7 @@
     (neg? trend)  :better
     :else         :same))
 
-(def filters
+(def FILTERS
   "In the order to show them.
 
   - `:label`, `:help`: its name, and what it is about when that is not enough;
@@ -51,7 +51,7 @@
     :label  "Violation"
     :values (comp (partial mapcat :reasons) :unhealthy)
     :narrow with-reason
-    :words  summary/in-words}
+    :words  summary/IN-WORDS}
    (assoc (about-files :tested?)
           :id    :tests
           :label "Tests"
@@ -74,7 +74,7 @@
   (reduce (fn [kept {:keys [id narrow]}]
             (if (contains? chosen id) (narrow (chosen id) kept) kept))
           hotspots
-          filters))
+          FILTERS))
 
 (defn options
   "The values to choose from, `{:text :value}`, with how many functions or files

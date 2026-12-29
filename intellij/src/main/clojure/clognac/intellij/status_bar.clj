@@ -25,9 +25,9 @@
 (set! *warn-on-reflection* true)
 
 ;; must be the id of the statusBarWidgetFactory in plugin.xml
-(def ^:private id "Clognac")
+(def ^:private ID "Clognac")
 
-(def ^:private typing-delay "In milliseconds." 1000)
+(def ^:private TYPING-DELAY "In milliseconds." 1000)
 
 (def ^:private ^Logger logger (Logger/getInstance "clognac"))
 
@@ -62,7 +62,7 @@
   unreadable. To be called from the UI thread."
   [^Project project document analysis ^StatusBar status-bar]
   (when-not (.isDisposed project)
-    (.updateWidget status-bar id)
+    (.updateWidget status-bar ID)
     (when-not (:error analysis)
       (gutter/mark! project document (:unhealthy analysis)))))
 
@@ -102,7 +102,7 @@
       (when-not (.isDisposed project)
         (let [file (first (.getSelectedFiles (FileEditorManager/getInstance project)))]
           (swap! state #(if (= file (:file %)) % (-> % (dissoc :analysis) (assoc :file file))))
-          (.updateWidget status-bar id)
+          (.updateWidget status-bar ID)
           (schedule! project alarm state status-bar 0))))}))
 
 (defn- load-project!
@@ -115,7 +115,7 @@
     (try
       (let [files (into {} (map (juxt #(str root "/" (:file %)) identity)) (project/analyze root))]
         (swap! state assoc :files files)
-        (app/invoke-later! {:invoke-fn #(.updateWidget status-bar id)}))
+        (app/invoke-later! {:invoke-fn #(.updateWidget status-bar ID)}))
       (catch Exception e
         (.info logger (str "The project is not analyzed: " (ex-message e)))))))
 
@@ -142,7 +142,7 @@
   (let [state (atom nil)]
     (reify
       StatusBarWidget
-      (ID [_] id)
+      (ID [_] ID)
       (getPresentation [this] this)
       (install [this status-bar]
         (let [alarm  (Alarm. Alarm$ThreadToUse/POOLED_THREAD ^Disposable this)
@@ -159,7 +159,7 @@
              (documentChanged [_ event]
                (when-let [file (.getFile (FileDocumentManager/getInstance) (.getDocument event))]
                  (when (= file (:file @state))
-                   (schedule! project alarm state status-bar typing-delay)))))
+                   (schedule! project alarm state status-bar TYPING-DELAY)))))
            ^Disposable this)
           (select)
           (.executeOnPooledThread (ApplicationManager/getApplication)
@@ -176,7 +176,7 @@
 #_{:clj-kondo/ignore [:unresolved-symbol]}
 (def-extension StatusBarFactory []
   StatusBarWidgetFactory
-  (getId [_] id)
+  (getId [_] ID)
   (getDisplayName [_] "Clognac")
   (isAvailable [_ _] true)
   (canBeEnabledOn [_ _] true)

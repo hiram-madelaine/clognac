@@ -3,8 +3,8 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
-(def bump "(when a (if b (if c 1 2)))")
-(def two-levels "(when a (if b 1 2))")
+(def BUMP "(when a (if b (if c 1 2)))")
+(def TWO-LEVELS "(when a (if b 1 2))")
 (defn- long-body [conditionals]
   (str/join "\n" (concat (repeat conditionals "(if a 1 2)") (repeat 70 "x"))))
 
@@ -13,25 +13,25 @@
 
 (deftest unhealthy-functions
   (testing "several bumps, a single one is fine"
-    (is (= [["f" 2 [:bumpy]]] (unhealthy "(ns a)\n(defn f [] " bump bump ")")))
-    (is (= [] (unhealthy "(defn f [] " bump two-levels ")"))))
+    (is (= [["f" 2 [:bumpy]]] (unhealthy "(ns a)\n(defn f [] " BUMP BUMP ")")))
+    (is (= [] (unhealthy "(defn f [] " BUMP TWO-LEVELS ")"))))
   (testing "two levels are not a bump: a guard in a loop, an optional element of a view"
-    (is (= [] (unhealthy "(defn f [] " two-levels two-levels two-levels ")"))))
+    (is (= [] (unhealthy "(defn f [] " TWO-LEVELS TWO-LEVELS TWO-LEVELS ")"))))
   (testing "strings, comments and discarded forms are not code"
-    (is (= [] (unhealthy "(defn f [] " bump " \"" bump "\" #_" bump ") ; " bump)))
-    (is (= [] (unhealthy "(comment " bump bump ")"))))
+    (is (= [] (unhealthy "(defn f [] " BUMP " \"" BUMP "\" #_" BUMP ") ; " BUMP)))
+    (is (= [] (unhealthy "(comment " BUMP BUMP ")"))))
   (testing "too deep, whatever the metadata before the name"
     (is (= [["g" 1 [:deep]]] (unhealthy "(defn- ^:export ^{:doc \"a b\"} g [] (if a (if b (if c (if d 1)))))"))))
   (testing "long, with many conditionals"
     (is (= [["f" 1 [:long]]] (unhealthy "(defn f [] " (long-body 10) ")")))
-    (is (= [] (unhealthy "(defn f [] " two-levels (long-body 7) ")"))))
+    (is (= [] (unhealthy "(defn f [] " TWO-LEVELS (long-body 7) ")"))))
   (testing "long, with few conditionals but a bump"
-    (is (= [["f" 1 [:long]]] (unhealthy "(defn f [] " bump (long-body 1) ")"))))
+    (is (= [["f" 1 [:long]]] (unhealthy "(defn f [] " BUMP (long-body 1) ")"))))
   (testing "a def is data: its bumps and its lines do not count, its depth does"
-    (is (= [] (unhealthy "(def table [" bump bump (long-body 10) "])")))
+    (is (= [] (unhealthy "(def table [" BUMP BUMP (long-body 10) "])")))
     (is (= [["t" 1 [:deep]]] (unhealthy "(def t (if a (if b (if c (if d 1)))))"))))
   (testing "an anonymous function counts in the one that holds it"
-    (is (= [["f" 1 [:bumpy]]] (unhealthy "(defn f [] #" bump " " bump ")")))))
+    (is (= [["f" 1 [:bumpy]]] (unhealthy "(defn f [] #" BUMP " " BUMP ")")))))
 
 (deftest long-tables
   (let [entry     "(when a\n1\n2\n3\n4)"
@@ -79,11 +79,11 @@
 
 (deftest functions-in-containers
   (testing "each method stands for itself"
-    (is (= [] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " bump ")\n (store [_] " bump "))")))
-    (is (= [["fetch" 3 [:bumpy]]] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " bump bump "))"))))
+    (is (= [] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " BUMP ")\n (store [_] " BUMP "))")))
+    (is (= [["fetch" 3 [:bumpy]]] (unhealthy "(defrecord R [db]\n P\n (fetch [_] " BUMP BUMP "))"))))
   (testing "a reader conditional is not a function"
     (is (= [["g" 3 [:bumpy]]]
-           (unhealthy "#?(:clj (defn f [] " bump ")\n :cljs (do (defn f [] " bump ")\n (defn g [] " bump bump ")))")))))
+           (unhealthy "#?(:clj (defn f [] " BUMP ")\n :cljs (do (defn f [] " BUMP ")\n (defn g [] " BUMP BUMP ")))")))))
 
 (deftest file-metrics
   (let [text "(ns ^:meta a.b\n  (:require [a.c :as c]\n            #?(:clj [a.d])))\n\n(def data\n [1\n  2\n  3])\n(defn f [x]\n  {:x [x]})\n"]
