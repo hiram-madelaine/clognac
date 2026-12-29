@@ -97,20 +97,28 @@
 
 (deftest compare-with
   (let [changes (fn [before after]
-                  (let [functions (fn [pairs] {:unhealthy (for [[n reasons] pairs] {:name n :reasons (zipmap reasons (repeat 9))})})
+                  (let [functions (fn [pairs] {:unhealthy (for [[n reasons] pairs] {:name n :reasons reasons})})
                         compared  (source/compare-with (functions after) (functions before))]
                     [(map :change (:unhealthy compared)) (:fixed compared)]))]
-    (is (= [[nil] 0] (changes [["f" [:deep]]] [["f" [:deep]]])))
-    (is (= [[:new] 0] (changes [] [["f" [:deep]]])))
-    (is (= [[:worse] 0] (changes [["f" [:deep]]] [["f" [:deep :long]]])))
+    (is (= [[nil] 0] (changes [["f" {:deep 4}]] [["f" {:deep 4}]])))
+    (is (= [[:new] 0] (changes [] [["f" {:deep 4}]])))
+    (testing "one more reason"
+      (is (= [[:worse] 0] (changes [["f" {:deep 4}]] [["f" {:deep 4 :long 80}]]))))
+    (testing "a measure that grows, even when another one shrinks"
+      (is (= [[:worse] 0] (changes [["f" {:deep 4}]] [["f" {:deep 5}]])))
+      (is (= [[:worse] 0] (changes [["f" {:deep 6 :bumpy 2}]] [["f" {:deep 4 :bumpy 3}]]))))
+    (testing "more lines are not worse, but do not hide what is"
+      (is (= [[nil] 0] (changes [["f" {:long 80}]] [["f" {:long 300}]])))
+      (is (= [[:worse] 0] (changes [["f" {:long 80 :tangled 3}]] [["f" {:long 81 :tangled 4}]]))))
     (testing "better, but still unhealthy"
-      (is (= [[nil] 0] (changes [["f" [:deep :long]]] [["f" [:long]]]))))
-    (is (= [[] 1] (changes [["f" [:deep]]] [])))
+      (is (= [[nil] 0] (changes [["f" {:deep 5}]] [["f" {:deep 4}]])))
+      (is (= [[nil] 0] (changes [["f" {:deep 4 :long 80}]] [["f" {:long 80}]]))))
+    (is (= [[] 1] (changes [["f" {:deep 4}]] [])))
     (testing "renamed"
-      (is (= [[:new] 1] (changes [["f" [:deep]]] [["g" [:deep]]]))))
+      (is (= [[:new] 1] (changes [["f" {:deep 4}]] [["g" {:deep 4}]]))))
     (testing "methods that share a name"
-      (is (= [[nil :new] 0] (changes [["m" [:deep]]] [["m" [:deep]] ["m" [:deep]]])))
-      (is (= [[nil] 1] (changes [["m" [:deep]] ["m" [:deep]]] [["m" [:deep]]]))))))
+      (is (= [[nil :new] 0] (changes [["m" {:deep 4}]] [["m" {:deep 4}] ["m" {:deep 4}]])))
+      (is (= [[nil] 1] (changes [["m" {:deep 4}] ["m" {:deep 4}]] [["m" {:deep 4}]]))))))
 
 (deftest ignored-functions
   (let [deep      "(defn f [] (when a (if b (if c (if d 1)))))"
