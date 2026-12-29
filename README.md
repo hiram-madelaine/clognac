@@ -37,7 +37,7 @@ Nothing to configure, and the project is only read, never loaded.
 
 ## In IntelliJ
 
-The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. On a branch, it also tells what you changed since you left the main one: `3 unhealthy (+1 -2)` means one more unhealthy function and two fixed, and the list marks those that are new or worse. It follows the file being read, and its changes one second after the last keystroke.
+The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. On a branch, it also tells what you changed since you left the main one: `3 unhealthy (+1 -2)` means one more unhealthy function and two fixed, and the list marks those that are new or worse: with one more reason, or a measure that grew, the number of lines aside. It follows the file being read, and its changes one second after the last keystroke.
 
 A small glass in the gutter marks the first line of each unhealthy function; its tooltip says why. It goes with the status bar: without the Clognac widget, there is none.
 

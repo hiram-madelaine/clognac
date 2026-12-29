@@ -282,11 +282,19 @@
      :longest   (when (seq code) (dissoc (apply max-key :lines code) :data? :reasons))
      :unhealthy (into [] (comp (filter (comp seq :reasons)) (map #(dissoc % :data?))) functions)}))
 
+(defn- worse?
+  "Is there a reason that was not there, or a measure that grew? In a function
+  that was already too long, the lines do not count: one more is not a decline."
+  [old reasons]
+  (some (fn [[reason measure]] (> measure (get old reason 0)))
+        (cond-> reasons (:long old) (dissoc :long))))
+
 (defn compare-with
   "Tells what changed in an analysis since `base`, that of an older version.
 
   - each unhealthy function has a `:change`: `:new` when it was healthy or did
-    not exist, `:worse` when it has a reason it had not, nil otherwise;
+    not exist, `:worse` when it has a reason it had not or a measure that grew,
+    lines aside, nil otherwise;
   - `:fixed`: how many functions are no longer unhealthy, or no longer there.
 
   Functions are matched by name, so a renamed one is both new and fixed. Those
@@ -298,8 +306,8 @@
     (if function
       (let [old    (first (before name))
             change (cond
-                     (nil? old)                                 :new
-                     (not-every? (:reasons old) (keys reasons)) :worse)]
+                     (nil? old)                      :new
+                     (worse? (:reasons old) reasons) :worse)]
         (recur more (update before name rest) (conj compared (assoc function :change change))))
       (assoc analysis
              :unhealthy compared
