@@ -209,32 +209,37 @@
      (transduce (map operator-levels) max 0 (operands n))))
 
 (defn reasons
-  "Why a function is unhealthy, after Adam Tornhill's \"bumpy road\".
+  "Why a function is unhealthy, after Adam Tornhill's \"bumpy road\": each reason
+  with its measure, `{:deep 6}`.
 
   - `:deep`: too many levels of conditionals;
   - `:bumpy`: several blocks of nested conditionals, one after the other;
   - `:long`: many lines, with such a block or many conditionals, a table aside;
-  - `:tangled`: a branch whose test nests `and` and `or`.
+  - `:tangled`: a branch whose test nests `and` and `or`. Measured by the
+    operators of the worst one.
 
   A `def` is a table of data: its bumps and its lines do not count, they are
   those of entries that have nothing to do with one another."
   [n]
   (let [trees    (condition-trees n)
         data?    (= "def" (head n))
+        levels   (transduce (map depth) max 0 trees)
+        bumps    (count (filter bump? trees))
         tangled? (fn [test] (and (over? :operators (operators test))
-                                 (over? :operator-levels (operator-levels test))))]
-    (cond-> []
-      (over? :depth (transduce (map depth) max 0 trees))
-      (conj :deep)
+                                 (over? :operator-levels (operator-levels test))))
+        tangled  (filter tangled? (branch-tests n))]
+    (cond-> {}
+      (over? :depth levels)
+      (assoc :deep levels)
 
-      (and (not data?) (over? :bumps (count (filter bump? trees))))
-      (conj :bumpy)
+      (and (not data?) (over? :bumps bumps))
+      (assoc :bumpy bumps)
 
       (and (not data?) (too-long? n))
-      (conj :long)
+      (assoc :long (height n))
 
-      (some tangled? (branch-tests n))
-      (conj :tangled))))
+      (seq tangled)
+      (assoc :tangled (transduce (map operators) max 0 tangled)))))
 
 (defn- function-metrics [n]
   {:name (label n), :line (:row (meta n)), :lines (height n), :data? (= "def" (head n)), :reasons (reasons n)})
@@ -293,8 +298,8 @@
     (if function
       (let [old    (first (before name))
             change (cond
-                     (nil? old)                                :new
-                     (not-every? (set (:reasons old)) reasons) :worse)]
+                     (nil? old)                                 :new
+                     (not-every? (:reasons old) (keys reasons)) :worse)]
         (recur more (update before name rest) (conj compared (assoc function :change change))))
       (assoc analysis
              :unhealthy compared

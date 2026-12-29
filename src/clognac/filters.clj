@@ -10,7 +10,7 @@
   "The hotspots, as if the only unhealthy functions were those with this reason."
   [reason hotspots]
   (project/hotspots (map (fn [hotspot]
-                           (update hotspot :unhealthy (partial filterv #(some #{reason} (:reasons %)))))
+                           (update hotspot :unhealthy (partial filterv #(contains? (:reasons %) reason))))
                          hotspots)))
 
 (defn- about-files
@@ -54,7 +54,7 @@
           :words module-name)
    {:id     :violation
     :label  "Violation"
-    :values (comp (partial mapcat :reasons) :unhealthy)
+    :values (comp (partial mapcat (comp keys :reasons)) :unhealthy)
     :narrow with-reason
     :words  summary/IN-WORDS}
    (assoc (about-files :tested?)
