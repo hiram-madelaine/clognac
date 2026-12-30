@@ -85,6 +85,31 @@
        (remove nil?)
        (str/join ", ")))
 
+(defn partners
+  "The files that change with this one, from the `:coupled` of
+  `clognac.project/analyze`: `[file commits-in-common]`, the most commits first."
+  [{:keys [coupled]}]
+  (sort-by (juxt (comp - val) key) coupled))
+
+(defn- file-name [path]
+  (last (str/split path #"/")))
+
+(defn changes-with
+  "One line on the `partners` of a file, nil without any."
+  [analysis]
+  (when-let [[[file n] & others] (seq (partners analysis))]
+    (str "changes with "
+         (str/join ", " (cons (str (file-name file) " (" (counted n "commit") ")")
+                              (for [[file n] others]
+                                (str (file-name file) " (" n ")")))))))
+
+(defn partner
+  "One of the `partners`, with its directory: many files have the same name."
+  [[file n]]
+  (let [name (file-name file)]
+    (str/trimr (str "changes with " name " (" (counted n "commit") ")  "
+                    (subs file 0 (- (count file) (count name)))))))
+
 (defn places
   "One line per place to blame in a file, `file:line: function: why`, as linters
   do: terminals and editors make a link of it."

@@ -18,11 +18,11 @@
            [com.intellij.openapi.fileEditor FileEditorManager FileEditorManagerListener]
            [com.intellij.openapi.progress ProgressIndicator]
            [com.intellij.openapi.project DumbAwareAction Project]
-           [com.intellij.openapi.vfs LocalFileSystem VirtualFile]
+           [com.intellij.openapi.vfs VirtualFile]
            [com.intellij.openapi.wm ToolWindow]
            [com.intellij.pom Navigatable]
            [com.intellij.ui EditorNotificationPanel EditorNotificationPanel$Status ScrollPaneFactory
-            SimpleColoredComponent SimpleTextAttributes TreeSpeedSearch]
+            SearchTextField SimpleColoredComponent SimpleTextAttributes TreeSpeedSearch]
            [com.intellij.ui.components ActionLink]
            [com.intellij.ui.content ContentFactory]
            [com.intellij.ui.treeStructure Tree]
@@ -34,6 +34,7 @@
            [java.util List]
            [java.util.function Function]
            [javax.swing JLabel JPanel]
+           [javax.swing.event DocumentListener]
            [javax.swing.tree DefaultMutableTreeNode DefaultTreeModel TreePath]))
 
 (set! *warn-on-reflection* true)
@@ -41,10 +42,11 @@
 ;; ---------------------------------------------------------------- rows
 
 (defn- rows
-  "The row of a file, then those under it: what the project knows of the file,
-  and its unhealthy functions.
+  "The row of a file, then those under it: what the project knows of the file, the
+  files that change with it, and its unhealthy functions.
 
-  A row has a `:name` and `:details`, in grey, and leads to a `:line` of `:file`.
+  A row has a `:name` and `:details`, in grey, and leads to a `:line` of `:file`,
+  or to a `:partner`: not a `:file`, for the row not to be taken for its own.
   `counted` is what the functions are: unhealthy, or the violation chosen."
   [counted {:keys [file unhealthy] :as hotspot}]
   (let [path       (io/file file)
@@ -55,6 +57,8 @@
        :file    file
        :line    first-line}
       {:details (summary/context hotspot), :file file, :line first-line}]
+     (for [[path :as partner] (summary/partners hotspot)]
+       {:details (summary/partner partner), :partner path})
      (for [{:keys [name line] :as function} unhealthy]
        {:name name, :details (summary/why function), :file file, :line line}))))
 
@@ -121,6 +125,23 @@
      :clear  (doto (link "" AllIcons$Actions/Close (fn [_] (swap! state update :chosen dissoc id)))
                (.setToolTipText (str "Clear the filter: " label)))}))
 
+(defn- search-field
+  "Filters by name, while it is typed."
+  ^SearchTextField [state]
+  (let [help    "File or function"
+        field   (SearchTextField. false)
+        search! (fn []
+                  (let [text (str/trim (.getText field))]
+                    (swap! state update :chosen #(if (= "" text) (dissoc % :name) (assoc % :name text)))))]
+    (doto (.getTextEditor field)
+      (-> (.getEmptyText) (.setText help))
+      (-> (.getAccessibleContext) (.setAccessibleName help)))
+    (.addDocumentListener field (reify DocumentListener
+                                  (insertUpdate [_ _] (search!))
+                                  (removeUpdate [_ _] (search!))
+                                  (changedUpdate [_ _])))
+    field))
+
 (defn- filter-bar
   "On several lines when the tool window is narrow."
   ^JPanel [links]
@@ -135,11 +156,6 @@
 
 ;; ---------------------------------------------------------------- editor
 
-(defn- full-path
-  "The path on the disk of the `:file` of a row."
-  [^Project project file]
-  (str (.getBasePath project) "/" file))
-
 (defn- path-to
   "The path in the tree to the first row that leads to a file, that of the file
   itself. nil without any."
@@ -147,7 +163,7 @@
   (let [root ^DefaultMutableTreeNode (.getRoot (.getModel tree))]
     (some->> (enumeration-seq (.preorderEnumeration root))
              (some (fn [^DefaultMutableTreeNode node]
-                     (when (= (.getPath file) (full-path project (:file (.getUserObject node))))
+                     (when (= (.getPath file) (popup/full-path project (:file (.getUserObject node))))
                        node)))
              (TreeUtil/getPathFromRoot))))
 
@@ -204,8 +220,7 @@
 (defn- show-progress! [^Tree tree {:keys [hotspots ^String message running? chosen]}]
   (.setPaintBusy tree (boolean running?))
   (.setText (.getEmptyText tree) (if (and (seq chosen) (seq hotspots))
-                                   (str "No unhealthy function: "
-                                        (str/join ", " (keep #(filters/in-words % chosen) filters/FILTERS)))
+                                   (str "No unhealthy function: " (filters/all-in-words chosen))
                                    message)))
 
 (defn- show-filter! [{:keys [by ^ActionLink choose ^ActionLink clear]} {:keys [hotspots chosen]}]
@@ -217,17 +232,26 @@
     (.setVisible (.getParent choose) (or (some? words) (filters/useful? by hotspots)))
     (.setVisible clear (some? words))))
 
+(defn- expand!
+  "Expands the rows that are `wanted?`."
+  [^Tree tree wanted?]
+  ;; from the last one: the rows of the others do not move
+  (doseq [index (range (dec (.getRowCount tree)) -1 -1)
+          :when (wanted? (row-at (.getPathForRow tree (int index))))]
+    (.expandRow tree (int index))))
+
 (defn- show-hotspots!
   "Fills the tree with the hotspots that pass the filters, and updates these.
-  The filters do not change whether the files are shown by module."
+  The filters do not change whether the files are shown by module. A file is
+  expanded when what is searched is not its name, but that of its functions."
   [^Tree tree links {:keys [hotspots chosen] :as state}]
-  (let [modules? (filters/several-modules? hotspots)]
-    (.setModel tree (tree-model (summary/IN-WORDS (:violation chosen) "unhealthy")
-                                modules?
-                                (filters/narrow chosen hotspots)))
-    (when modules?
-      ;; from the last one: the rows of the others do not move
-      (run! #(.expandRow tree (int %)) (range (dec (.getRowCount tree)) -1 -1))))
+  (.setModel tree (tree-model (summary/IN-WORDS (:violation chosen) "unhealthy")
+                              (filters/several-modules? hotspots)
+                              (filters/narrow chosen hotspots)))
+  ;; the modules, then the files under them
+  (expand! tree (comp nil? :file))
+  (when-let [text (:name chosen)]
+    (expand! tree #(some->> (:file %) (filters/named? text) (not))))
   (run! #(show-filter! % state) links))
 
 (defn- show-trend! [^JLabel label {:keys [trend]}]
@@ -254,9 +278,8 @@
 (defn- selected-place
   "Where the selected row leads, nil without a selection or for a module."
   ^Navigatable [^Project project ^Tree tree]
-  (let [{:keys [file line]} (some-> (.getSelectionPath tree) (row-at))]
-    (when-let [virtual-file (when file
-                              (.findFileByPath (LocalFileSystem/getInstance) (full-path project file)))]
+  (let [{:keys [file partner line]} (some-> (.getSelectionPath tree) (row-at))]
+    (when-let [virtual-file (some->> (or file partner) (popup/project-file project))]
       (popup/place project virtual-file line))))
 
 (defn- navigable!
@@ -319,7 +342,8 @@
         listed  (doto (JBUI$Panels/simplePanel (ScrollPaneFactory/createScrollPane tree true))
                   (.addToTop banner))
         panel   (doto (JBUI$Panels/simplePanel listed)
-                  (.addToTop (filter-bar links))
+                  (.addToTop (doto (JBUI$Panels/simplePanel (filter-bar links))
+                               (.addToTop (search-field state))))
                   (.addToBottom trend))
         content (.createContent (ContentFactory/getInstance) panel nil false)]
     (show-hotspots! tree links @state)
