@@ -71,6 +71,26 @@ A hook of Claude Code only blocks on 2, and only reads the errors:
 clojure -M -m clognac.project --check >&2 || exit 2
 ```
 
+## What changes together
+
+With `--coupling`, it prints the pairs of files that change together although neither requires the other, the strongest first:
+
+```shell
+clojure -M -m clognac.project --coupling path/to/a/git/repository
+```
+
+```text
+6 commits in common: src/a/invoice.clj (60% of its own), src/b/mail.clj (35%)
+5 commits in common: src/a/order.clj (50% of its own), src/a/words.clj (6%)
+pairs of files that change together without a require: 2
+```
+
+Something links them that the `ns` forms do not say: a copy, a format that both know, a feature with a part in each. It is a lead, not a fault: read what these commits have in common. When it is the same line each time, give it a single place.
+
+Above, `words.clj` changes with everything, as translations do, and only 6% of the time with `order.clj`: such pairs come last, and seldom teach anything.
+
+Two files are a pair from 5 commits in common over the last 12 months, when these are at least 30% of the commits of one of them. The tests do not count, nor the commits of more than 20 Clojure files, such as a renaming.
+
 ## In IntelliJ
 
 The status bar shows how many functions of the file are unhealthy; its tooltip says which ones and why. A click lists them, and choosing one goes to its line. On a branch, it also tells what you changed since you left the main one: `3 unhealthy (+1 -2)` means one more unhealthy function and two fixed, and the list marks those that are new or worse: with one more reason, or a measure that grew, the number of lines aside. It follows the file being read, and its changes one second after the last keystroke.
@@ -206,6 +226,7 @@ Compare the two percentages. Here the unhealthy functions grow faster than the c
 | `:ignored` | the functions that would be unhealthy, without a `#_:clognac/ignore` |
 | `:longest` | the longest function |
 | `:nesting` | the deepest nesting of `(`, `[` and `{` |
+| `:coupled` | the files that change with it although neither requires the other, and in how many commits |
 | `:module` | the closest directory with a `deps.edn`, a `shadow-cljs.edn` or a Leiningen `project.clj`, blank for the root |
 
 ## Known limits
@@ -217,6 +238,7 @@ Compare the two percentages. Here the unhealthy functions grow faster than the c
 * `:tested?` says that a test loads the namespace, not that it covers it.
 * The tests are the files under a `test` directory.
 * A renamed file starts a new history. `:trend` follows it, as long as Git recognizes it.
+* `--coupling` only sees what is committed together: not a change made in several commits, nor one lost in a large commit. It does not know the usual pairs, such as the events and the subscriptions of re-frame, nor two files that a third one requires.
 * `--check` compares a function to the worst it had: one more tangled test, no worse than the first, is not seen. An unhealthy function that is renamed, moved to another file, or no longer ignored, is new. The tests are not checked, nor a file that did not parse before.
 * `:trend` counts the unhealthy functions: one that gets worse, or is replaced by another, does not change it. It is blank when the project is younger than a year, or when a version of the file does not parse.
 
