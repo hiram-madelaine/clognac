@@ -28,6 +28,25 @@
       (is (= [["b" [DEEP BOTH]] ["a" [BOTH]]]
              (map (juxt :file :unhealthy) (filters/narrow {:violation :deep} HOTSPOTS)))))))
 
+(deftest narrow-by-name
+  (let [hotspots [{:file "src/my_app/order.clj" :commits 2 :unhealthy [{:name "parse" :reasons {:deep 4}}
+                                                                       {:name "total" :reasons {:long 80}}]}
+                  {:file "src/my_app/mail.clj" :commits 1 :unhealthy [{:name "parse-Order" :reasons {:long 90}}
+                                                                      {:name "send!" :reasons {:deep 5}}]}]
+        names    #(map (juxt :file (comp (partial map :name) :unhealthy)) (filters/narrow % hotspots))]
+    (testing "all the functions of a file that has this name, and in the others those that have it"
+      (is (= [["src/my_app/order.clj" ["parse" "total"]] ["src/my_app/mail.clj" ["parse-Order"]]]
+             (names {:name "order"}))))
+    (testing "the path or the namespace, whatever the case"
+      (is (= ["src/my_app/mail.clj"] (map first (names {:name "my_app/mail"}))))
+      (is (= ["src/my_app/mail.clj"] (map first (names {:name "My-App.mail"})))))
+    (testing "along with the other filters"
+      (is (= [["src/my_app/order.clj" ["total"]] ["src/my_app/mail.clj" ["parse-Order"]]]
+             (names {:name "order" :violation :long})))
+      (is (= ["too deep (1)" "too long (2)"]
+             (map :text (filters/options (second filters/FILTERS) {:name "order"} hotspots)))))
+    (is (empty? (names {:name "("})))))
+
 (deftest options
   (let [texts (fn [chosen] (map #(map :text (filters/options % chosen HOTSPOTS)) filters/FILTERS))]
     (is (= [["root module (1)" "api (1)" "front (1)"]
@@ -59,6 +78,10 @@
     (is (= ["Module" "Violation" "Tests" "Authors" "Trend"] (labels HOTSPOTS)))
     (testing "a single module"
       (is (= ["Violation" "Tests" "Authors" "Trend"] (labels (take 1 HOTSPOTS)))))))
+
+(deftest all-in-words
+  (is (= "\"order\", not tested" (filters/all-in-words {:tests false :name "order"})))
+  (is (= "" (filters/all-in-words {}))))
 
 (deftest in-words
   (is (= [nil nil "not tested" "never committed" nil]

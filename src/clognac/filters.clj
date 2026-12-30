@@ -4,7 +4,28 @@
   Each filter keeps those that have one value. What is chosen is a map,
   `{id value}`, without the filters that are not used: false and nil are values."
   (:require [clognac.project :as project]
-            [clognac.summary :as summary]))
+            [clognac.summary :as summary]
+            [clojure.string :as str]))
+
+(defn- plain
+  "The same text for a path and the namespace it holds, whatever the case."
+  [text]
+  (str/lower-case (str/escape text {\_ \-, \/ \.})))
+
+(defn named?
+  "Whether the name of a function, or the path of a file, contains `text`."
+  [text name]
+  (str/includes? (plain name) (plain text)))
+
+(defn- with-name
+  "The files whose path contains `text`, and the others as if their only unhealthy
+  functions were those whose name does."
+  [text hotspots]
+  (project/hotspots (map (fn [{:keys [file] :as hotspot}]
+                           (cond-> hotspot
+                             (not (named? text file))
+                             (update :unhealthy (partial filterv #(named? text (:name %))))))
+                         hotspots)))
 
 (defn- with-reason
   "The hotspots, as if the only unhealthy functions were those with this reason."
@@ -39,6 +60,12 @@
     (pos? trend)  :worse
     (neg? trend)  :better
     :else         :same))
+
+(def NAME
+  "The filter whose value is typed, and not chosen as in the `FILTERS`."
+  {:id     :name
+   :narrow with-name
+   :words  #(str "\"" % "\"")})
 
 (def FILTERS
   "In the order to show them.
@@ -79,7 +106,7 @@
   (reduce (fn [kept {:keys [id narrow]}]
             (if (contains? chosen id) (narrow (chosen id) kept) kept))
           hotspots
-          FILTERS))
+          (cons NAME FILTERS)))
 
 (defn options
   "The values to choose from, `{:text :value}`, with how many functions or files
@@ -114,3 +141,8 @@
   [{:keys [id words]} chosen]
   (when (contains? chosen id)
     (words (chosen id))))
+
+(defn all-in-words
+  "All that is chosen, blank without any."
+  [chosen]
+  (str/join ", " (keep #(in-words % chosen) (cons NAME FILTERS))))
