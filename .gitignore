@@ -10,5 +10,9 @@ pom.xml.asc
 .*
 !/.github/
 !/.gitignore
+!/.claude/
+/.claude/*
+!/.claude/settings.json
+!/.claude/hooks/
 /intellij/build
 !/intellij/gradle/wrapper/gradle-wrapper.jar
