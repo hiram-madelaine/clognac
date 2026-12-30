@@ -1,6 +1,7 @@
 (ns clognac.project
   "Quality of the namespaces of a Git repository: `clognac.source`, plus what
-  only the project knows - who changes a file, how often, and who tests it."
+  only the project knows - who changes a file, how often, along with which others,
+  and who tests it."
   (:require [clognac.source :as source]
             [clognac.summary :as summary]
             [clojure.java.io :as io]
@@ -36,11 +37,13 @@
       (= "@" added)
       (let [recent? (>= (parse-long time) since)]
         (cond-> (assoc history :author path :recent? recent?)
-          recent? (update :active conj path)))
+          recent? (-> (update :active conj path)
+                      (update :changes conj []))))
 
       path
       (cond-> history
-        recent?            (update-in [:files path :commits] (fnil inc 0))
+        recent?            (-> (update-in [:files path :commits] (fnil inc 0))
+                               (update :changes #(conj (pop %) (conj (peek %) path))))
         (parse-long added) (update-in [:files path :authors author] (fnil + 0) (parse-long added)))
 
       :else history)))
@@ -50,10 +53,11 @@
 
   - `:files`: `{path {:commits n, :authors {name added-lines}}}`, where only the
     commits made after `since`, in epoch seconds, are counted;
-  - `:active`: the authors of those commits."
+  - `:active`: the authors of those commits;
+  - `:changes`: the files of each of those commits."
   [log since]
-  (-> (reduce (partial read-line-of-log since) {:files {} :active #{}} (str/split-lines log))
-      (select-keys [:files :active])))
+  (-> (reduce (partial read-line-of-log since) {:files {} :active #{} :changes []} (str/split-lines log))
+      (select-keys [:files :active :changes])))
 
 (defn bus-factor
   "How many active authors it takes to gather half of the lines of a file.
@@ -153,6 +157,47 @@
   [modules file]
   (some modules (take-while some? (iterate parent (parent file)))))
 
+;; ---------------------------------------------------------------- coupling
+
+;; two files are coupled from so many commits in common, and such a share of the
+;; commits of one of them. A commit of more files, such as a renaming, does not count
+(def ^:private COMMITS-IN-COMMON 5)
+(def ^:private SHARE-IN-COMMON 3/10)
+(def ^:private FILES-IN-A-COMMIT 20)
+
+(defn- linked?
+  "Whether one of two files requires the other, or both are the same namespace, in
+  Clojure and in ClojureScript."
+  [a b]
+  (or (and (:ns a) (= (:ns a) (:ns b)))
+      (contains? (:requires a) (:ns b))
+      (contains? (:requires b) (:ns a))))
+
+(defn- coupled?
+  "Whether two files with `n` commits in common change together, and the code does
+  not say why."
+  [a b n]
+  (and (>= n COMMITS-IN-COMMON)
+       (>= (/ n (min (:commits a) (:commits b))) SHARE-IN-COMMON)
+       (not (linked? a b))))
+
+(defn- coupled-files
+  "For each file, those that change with it although neither requires the other:
+  `{file {other commits-in-common}}`. `changes` are those of `parse-log`."
+  [analyses changes]
+  (let [;; what a file that does not parse requires is not known
+        by-file (into {} (comp (remove :error) (map (juxt :file identity))) analyses)]
+    (->> changes
+         (remove #(> (count %) FILES-IN-A-COMMIT))
+         (map #(filter by-file %))
+         (mapcat #(for [a % b % :when (neg? (compare a b))] [a b]))
+         (frequencies)
+         (filter (fn [[[a b] n]] (coupled? (by-file a) (by-file b) n)))
+         (reduce (fn [coupled [[a b] n]]
+                   (-> (assoc-in coupled [a b] n)
+                       (assoc-in [b a] n)))
+                 {}))))
+
 ;; ---------------------------------------------------------------- entry points
 
 (defn- analyze-file
@@ -171,6 +216,8 @@
   - `:commits`: over the last 12 months;
   - `:bus-factor`: see `bus-factor`, nil for a file that was never committed;
   - `:tested?`: a test namespace requires it, or bears its name;
+  - `:coupled`: the files that change with it although neither requires the other,
+    `{file commits-in-common}`, nil without any;
   - `:module`: the directory of its module in a monorepo, nil for the root.
 
   A file that does not parse has an `:error` instead of metrics."
@@ -180,15 +227,20 @@
         analyses                   (doall (pmap #(analyze-file root %) existing))
         {tests true sources false} (group-by (comp test-file? :file) analyses)
         tested                     (tested-namespaces tests)
-        {:keys [files active]}     (history root)
-        modules                    (modules root)]
-    (for [{:keys [file ns] :as analysis} sources
-          :let [{:keys [commits authors]} (files file)]]
+        history                    (history root)
+        {:keys [files active]}     history
+        modules                    (modules root)
+        sources                    (for [{:keys [file ns] :as analysis} sources
+                                         :let [{:keys [commits authors]} (files file)]]
+                                     (assoc analysis
+                                            :commits    (or commits 0)
+                                            :bus-factor (when authors (bus-factor authors active))
+                                            :tested?    (contains? tested ns)
+                                            :module     (module-of modules file)))
+        coupled                    (coupled-files sources (:changes history))]
+    (for [{:keys [file] :as analysis} sources]
       (-> (dissoc analysis :requires)
-          (assoc :commits    (or commits 0)
-                 :bus-factor (when authors (bus-factor authors active))
-                 :tested?    (contains? tested ns)
-                 :module     (module-of modules file))))))
+          (assoc :coupled (coupled file))))))
 
 ;; ---------------------------------------------------------------- trend
 
@@ -321,6 +373,22 @@
        (filter (comp seq :unhealthy))
        (sort-by (juxt (comp - count :unhealthy) (comp - :commits)))))
 
+(defn coupling
+  "Among the analyses of a project, the pairs of files that change together although
+  neither requires the other: `{:commits n, :files [{:file :share} {:file :share}]}`,
+  where the share is that of the commits in common among those of the file.
+
+  Those whose smaller share is the largest first: a file that changes with all the
+  others, such as the translations, comes last."
+  [analyses]
+  (let [commits (into {} (map (juxt :file :commits)) analyses)]
+    (->> (for [{:keys [file coupled]} analyses
+               [other n]              coupled
+               :when (neg? (compare file other))]
+           {:commits n
+            :files   (for [path [file other]] {:file path :share (/ n (commits path))})})
+         (sort-by (fn [{:keys [files]}] [(- (transduce (map :share) min 1 files)) (mapv :file files)])))))
+
 ;; ---------------------------------------------------------------- command line
 
 (defn- not-analyzed
@@ -343,6 +411,18 @@
     (some-> (summary/trend trend) (println))
     (run! println (keep not-analyzed analyses))))
 
+(defn- print-coupling
+  "Prints the pairs of `coupling`, then how many there are."
+  [root]
+  (let [analyses (analyze root)
+        pairs    (coupling analyses)]
+    (doseq [{:keys [commits files]} pairs
+            :let [[a b] files]]
+      (println (format "%d commits in common: %s (%.0f%% of its own), %s (%.0f%%)"
+                       commits (:file a) (* 100.0 (:share a)) (:file b) (* 100.0 (:share b)))))
+    (println (str "pairs of files that change together without a require: " (count pairs)))
+    (run! println (keep not-analyzed analyses))))
+
 (defn- print-check
   "Prints the lines that got worse on the branch, see `check`, then how many
   files did, and how many functions were fixed. The exit code: 0 when nothing got
@@ -363,12 +443,16 @@
       (binding [*out* *err*] (println "not checked:" (ex-message e)))
       2)))
 
+(def ^:private OPTIONS #{"--check" "--coupling"})
+
 (defn -main
   "Prints the hotspots of a repository, that of the current directory by default.
-  With `--check`, what got worse on the branch, and exits with an error if any."
+  With `--check`, what got worse on the branch, and exits with an error if any.
+  With `--coupling`, the files that change together without a require."
   [& args]
-  (let [root (or (first (remove #{"--check"} args)) ".")]
-    (if (some #{"--check"} args)
-      (System/exit (print-check root))
-      (do (print-hotspots root)
-          (shutdown-agents)))))
+  (let [root (or (first (remove OPTIONS args)) ".")]
+    (case (some OPTIONS args)
+      "--check"    (System/exit (print-check root))
+      "--coupling" (print-coupling root)
+      (print-hotspots root))
+    (shutdown-agents)))

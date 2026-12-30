@@ -12,9 +12,10 @@
   (let [log "@\t200\tAna\n\n10\t0\ta.clj\n@\t150\tBob\n\n30\t2\ta.clj\n-\t-\tb.clj\n@\t50\tEve\n\n5\t0\tb.clj\n"]
     (is (= {:files  {"a.clj" {:commits 2 :authors {"Ana" 10 "Bob" 30}}
                      "b.clj" {:commits 1 :authors {"Eve" 5}}}
-            :active #{"Ana" "Bob"}}
+            :active #{"Ana" "Bob"}
+            :changes [["a.clj"] ["a.clj" "b.clj"]]}
            (project/parse-log log 100)))
-    (is (= {:files {} :active #{}} (project/parse-log "" 100)))))
+    (is (= {:files {} :active #{} :changes []} (project/parse-log "" 100)))))
 
 (deftest bus-factor
   (is (= 1 (project/bus-factor {"Ana" 60 "Bob" 40} #{"Ana" "Bob"})))
@@ -77,6 +78,45 @@
       (is (= [0 nil] (some #(when (= "a.e" (:ns %)) ((juxt :commits :bus-factor) %)) (project/analyze root)))))
     (testing "a file that does not parse does not stop the others"
       (is (string? (:error (by-file "src/a/broken.clj")))))))
+
+(deftest coupling
+  (let [root   (repository "main" {"src/broken.clj" "(ns broken"})
+        change (fn [n paths]
+                 (commit root (into {} (for [path paths
+                                             :let [name (second (re-find #"(\w+)\.clj" path))]]
+                                         [path (str "(ns " name (when (= "user" name) " (:require [order])") ")\n;; " n)]))))
+        pairs  #(map (fn [{:keys [commits files]}] (into [commits] (mapcat (juxt :file :share)) files))
+                     (project/coupling (project/analyze root)))]
+    (testing "two scripts without a ns form are not the same namespace"
+      (let [root (repository "main" {"a.clj" "" "b.clj" ""})]
+        (dotimes [n 4]
+          (commit root {"a.clj" (str n) "b.clj" (str n)}))
+        (is (= [{"b.clj" 5} {"a.clj" 5}] (map :coupled (project/analyze root))))))
+    (dotimes [n 4]
+      (change n ["src/order.clj" "src/mail.clj" "src/user.clj" "src/words.clj" "test/order_test.clj"]))
+    (testing "4 commits in common are not enough"
+      (is (= [] (pairs))))
+    (change 4 ["src/order.clj" "src/mail.clj" "src/user.clj" "src/words.clj" "test/order_test.clj"])
+    (dotimes [n 15]
+      (change (+ 5 n) ["src/words.clj"]))
+    (testing "neither those that a require explains nor the tests; the strongest first"
+      (is (= [[5 "src/mail.clj" 1 "src/order.clj" 1]
+              [5 "src/mail.clj" 1 "src/user.clj" 1]
+              [5 "src/mail.clj" 1 "src/words.clj" 1/4]
+              [5 "src/order.clj" 1 "src/words.clj" 1/4]
+              [5 "src/user.clj" 1 "src/words.clj" 1/4]]
+             (pairs))))
+    (testing "a share of the commits of one of them, large commits aside"
+      (dotimes [n 12]
+        (change (+ 20 n) (into ["src/order.clj" "src/mail.clj"] (map #(str "src/f" % ".clj")) (range 19))))
+      (is (= [[5 "src/mail.clj" 5/17 "src/user.clj" 1]
+              [5 "src/user.clj" 1 "src/words.clj" 1/4]]
+             (pairs))))
+    (testing "in words"
+      (is (= ["5 commits in common: src/mail.clj (29% of its own), src/user.clj (100%)"
+              "5 commits in common: src/user.clj (100% of its own), src/words.clj (25%)"
+              "pairs of files that change together without a require: 2"]
+             (butlast (str/split-lines (with-out-str (#'project/print-coupling root)))))))))
 
 (deftest modules
   (let [root    (repository "main" {"deps.edn"                    "{}"
