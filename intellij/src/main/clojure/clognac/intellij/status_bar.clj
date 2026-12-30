@@ -121,24 +121,37 @@
       (catch Exception e
         (.info logger (str "The project is not analyzed: " (ex-message e)))))))
 
+(defn- known
+  "What the project knows of the file, nil as long as it is not analyzed, or for a
+  file that is not one of its sources."
+  [{:keys [^VirtualFile file files]}]
+  (when file
+    (get files (.getPath file))))
+
 (defn- tooltip
   "The unhealthy functions of the file, then what the project knows of it."
-  [{:keys [^VirtualFile file files analysis]}]
+  [{:keys [analysis] :as state}]
   (when-let [lines (seq (concat (summary/details analysis)
-                                (when-let [known (and file (get files (.getPath file)))]
-                                  [(summary/context known)])))]
+                                (when-let [known (known state)]
+                                  (remove nil? [(summary/context known) (summary/changes-with known)]))))]
     (str "<html>" (str/join "<br>" (map #(StringUtil/escapeXmlEntities %) lines)) "</html>")))
 
-(defn- unhealthy-functions
-  "The list of the unhealthy functions: choosing one goes to its line.
+(defn- places
+  "The list of the unhealthy functions, then of the files that change with this
+  one: choosing one goes to its line, or opens it.
 
   nil without any, and a click does nothing. The lines are those of the last
   analysis: what was typed in the last second shifts them."
-  [project {:keys [file analysis]}]
-  (when-let [functions (seq (:unhealthy analysis))]
-    (popup/places project (map (fn [text {:keys [line]}] {:text text, :file file, :line line})
-                               (summary/details analysis)
-                               functions))))
+  [project {:keys [file analysis] :as state}]
+  (let [functions (map (fn [text {:keys [line]}] {:text text, :file file, :line line})
+                       (summary/details analysis)
+                       (:unhealthy analysis))
+        partners  (for [[path :as partner] (summary/partners (known state))
+                        :let [file (popup/project-file project path)]
+                        :when file]
+                    {:text (summary/partner partner), :file file})]
+    (when-let [places (seq (concat functions partners))]
+      (popup/places project places))))
 
 (defn- widget [^Project project]
   (let [state (atom nil)]
@@ -172,7 +185,7 @@
       StatusBarWidget$MultipleTextValuesPresentation
       (getSelectedValue [_] (summary/status (:analysis @state)))
       (getTooltipText [_] (tooltip @state))
-      (getPopup [_] (unhealthy-functions project @state)))))
+      (getPopup [_] (places project @state)))))
 
 ;; def-extension overrides every method of the interface: one that is not
 ;; defined here throws, even when the interface has a default for it

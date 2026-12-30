@@ -18,7 +18,7 @@
            [com.intellij.openapi.fileEditor FileEditorManager FileEditorManagerListener]
            [com.intellij.openapi.progress ProgressIndicator]
            [com.intellij.openapi.project DumbAwareAction Project]
-           [com.intellij.openapi.vfs LocalFileSystem VirtualFile]
+           [com.intellij.openapi.vfs VirtualFile]
            [com.intellij.openapi.wm ToolWindow]
            [com.intellij.pom Navigatable]
            [com.intellij.ui EditorNotificationPanel EditorNotificationPanel$Status ScrollPaneFactory
@@ -41,10 +41,11 @@
 ;; ---------------------------------------------------------------- rows
 
 (defn- rows
-  "The row of a file, then those under it: what the project knows of the file,
-  and its unhealthy functions.
+  "The row of a file, then those under it: what the project knows of the file, the
+  files that change with it, and its unhealthy functions.
 
-  A row has a `:name` and `:details`, in grey, and leads to a `:line` of `:file`.
+  A row has a `:name` and `:details`, in grey, and leads to a `:line` of `:file`,
+  or to a `:partner`: not a `:file`, for the row not to be taken for its own.
   `counted` is what the functions are: unhealthy, or the violation chosen."
   [counted {:keys [file unhealthy] :as hotspot}]
   (let [path       (io/file file)
@@ -55,6 +56,8 @@
        :file    file
        :line    first-line}
       {:details (summary/context hotspot), :file file, :line first-line}]
+     (for [[path :as partner] (summary/partners hotspot)]
+       {:details (summary/partner partner), :partner path})
      (for [{:keys [name line] :as function} unhealthy]
        {:name name, :details (summary/why function), :file file, :line line}))))
 
@@ -135,11 +138,6 @@
 
 ;; ---------------------------------------------------------------- editor
 
-(defn- full-path
-  "The path on the disk of the `:file` of a row."
-  [^Project project file]
-  (str (.getBasePath project) "/" file))
-
 (defn- path-to
   "The path in the tree to the first row that leads to a file, that of the file
   itself. nil without any."
@@ -147,7 +145,7 @@
   (let [root ^DefaultMutableTreeNode (.getRoot (.getModel tree))]
     (some->> (enumeration-seq (.preorderEnumeration root))
              (some (fn [^DefaultMutableTreeNode node]
-                     (when (= (.getPath file) (full-path project (:file (.getUserObject node))))
+                     (when (= (.getPath file) (popup/full-path project (:file (.getUserObject node))))
                        node)))
              (TreeUtil/getPathFromRoot))))
 
@@ -254,9 +252,8 @@
 (defn- selected-place
   "Where the selected row leads, nil without a selection or for a module."
   ^Navigatable [^Project project ^Tree tree]
-  (let [{:keys [file line]} (some-> (.getSelectionPath tree) (row-at))]
-    (when-let [virtual-file (when file
-                              (.findFileByPath (LocalFileSystem/getInstance) (full-path project file)))]
+  (let [{:keys [file partner line]} (some-> (.getSelectionPath tree) (row-at))]
+    (when-let [virtual-file (some->> (or file partner) (popup/project-file project))]
       (popup/place project virtual-file line))))
 
 (defn- navigable!

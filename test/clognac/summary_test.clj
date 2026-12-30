@@ -41,6 +41,16 @@
          (summary/context {:commits 1 :tested? true :trend 2 :added? true})))
   (is (= "1 commit in 12 months, tested" (summary/context {:commits 1 :tested? true :trend 0}))))
 
+(deftest partners
+  (let [analysis {:coupled {"src/a/z.clj" 5, "src/b/z.clj" 5, "c.clj" 7}}]
+    (is (= "changes with c.clj (7 commits), z.clj (5), z.clj (5)" (summary/changes-with analysis)))
+    (is (= ["changes with c.clj (7 commits)"
+            "changes with z.clj (5 commits)  src/a/"
+            "changes with z.clj (5 commits)  src/b/"]
+           (map summary/partner (summary/partners analysis)))))
+  (is (nil? (summary/changes-with {:coupled nil})))
+  (is (empty? (summary/partners nil))))
+
 (deftest places
   (is (= ["src/a.clj:2: f: too long (389)" "src/a.clj:7: f: too deep (6), bumpy (2)" "src/a.clj:9: g: tangled condition (3)"]
          (summary/places {:file "src/a.clj" :unhealthy [{:name "f" :places [{:line 2 :reasons {:long 389}}
