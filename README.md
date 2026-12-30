@@ -35,6 +35,23 @@ Both stop at 30 files. The last lines are about the whole project, and tell whet
 
 Nothing to configure, and the project is only read, never loaded.
 
+## Without the JVM
+
+Clognac also runs on [babashka](https://babashka.org), as it is and with the same options: put `bb -cp src` in place of `clojure -M`.
+
+```shell
+bb -cp src -m clognac.project path/to/a/git/repository
+```
+
+It starts in a tenth of a second instead of more than one, which is most of the time that `--check` takes. On the whole of a large project, the JVM catches up: from about a thousand files, the difference is small.
+
+To call it from any project, as `clognac --check`, put this script in your `PATH`:
+
+```shell
+#!/bin/sh
+exec bb -cp /path/to/clognac/src -m clognac.project "$@"
+```
+
 ## On a branch
 
 With `--check`, it only prints what got worse since the branch left the main one, committed or not, and exits with 1 if anything did: for CI, a Git hook, or a coding agent.
