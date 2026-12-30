@@ -17,6 +17,7 @@ jobs:
       - uses: DeLaGuardo/setup-clojure@13.4
         with:
           cli: latest
+          bb: latest
       - uses: actions/cache@v4
         with:
           path: |
@@ -24,6 +25,13 @@ jobs:
             ~/.gitlibs
           key: deps-${{ hashFiles('deps.edn') }}
       - run: ./test.sh
+      # the same on babashka, except kondo-test: it needs the clj-kondo library
+      - run: |
+          bb -cp src:test -e "
+            (require '[clojure.test :as t])
+            (def NAMESPACES '[clognac.filters-test clognac.project-test clognac.source-test clognac.summary-test])
+            (run! require NAMESPACES)
+            (System/exit (if (t/successful? (apply t/run-tests NAMESPACES)) 0 1))"
 
   plugin:
     runs-on: ubuntu-latest
