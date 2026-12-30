@@ -65,10 +65,18 @@ It exits with 2 when there is nothing to compare to, such as in a clone without 
 
 The main branch is `origin/HEAD`, `main` or `master`. For another one: `git remote set-head origin develop`, in CI too, after the checkout. On the main branch itself, only what is not pushed yet is checked.
 
-A hook of Claude Code only blocks on 2, and only reads the errors:
+Claude Code only blocks on 2, and only reads the errors. So as a `Stop` hook, in a project with [the `:clognac` alias](#with-clj-kondo):
 
-```shell
-clojure -M -m clognac.project --check >&2 || exit 2
+```bash
+#!/bin/bash
+# once per turn: an ignore that someone agreed to is reported until it is merged
+grep -q '"stop_hook_active": *true' && exit 0
+cd "$CLAUDE_PROJECT_DIR" || exit 0
+out=$(clojure -M:clognac -m clognac.project --check 2>&1)
+# nothing to compare to is not for the agent to repair
+[ $? -eq 1 ] || exit 0
+echo "$out" >&2
+exit 2
 ```
 
 ## Before changing a file
