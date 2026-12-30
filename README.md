@@ -71,6 +71,22 @@ A hook of Claude Code only blocks on 2, and only reads the errors:
 clojure -M -m clognac.project --check >&2 || exit 2
 ```
 
+## Before changing a file
+
+With `--file`, it prints what the project knows of one file, healthy or not: for a coding agent, or an editor without the plugin.
+
+```shell
+clojure -M -m clognac.project --file src/a/foo.clj path/to/a/git/repository
+```
+
+```text
+src/a/foo.clj: 1 unhealthy function, 42 commits in 12 months, 1 author knows half of it, not tested
+src/a/foo.clj:47: parse-order: too deep (6)
+changes with src/b/mail.clj (6 commits)
+```
+
+The path is absolute, or starts from the repository, as those it prints. The last lines are the files that [change with it](#what-changes-together). It exits with 2 when Git does not know the file, or when it is a test.
+
 ## What changes together
 
 With `--coupling`, it prints the pairs of files that change together although neither requires the other, the strongest first:
