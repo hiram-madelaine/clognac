@@ -235,6 +235,39 @@
     (is (thrown-with-msg? Exception #"no commit in common with origin/HEAD" (project/check (repository "trunk" {"a.clj" "(ns a)"}))))
     (is (thrown-with-msg? Exception #"not a git repository" (project/check (directory))))))
 
+(deftest file
+  (let [root  (repository "main" {"src/a.clj"       "(ns a)\n(defn f [] (when a (when b (when c (when d 1)))))"
+                                  "src/b.clj"       "(ns b)"
+                                  "src/broken.clj"  "(ns broken"
+                                  "test/b_test.clj" "(ns b-test)"})
+        ;; the exit code, then the lines it prints
+        file  #(let [code  (atom nil)
+                     lines (with-out-str (reset! code (#'project/print-file root %)))]
+                 (into [@code] (remove str/blank?) (str/split-lines lines)))]
+    (dotimes [n 4]
+      (commit root {"src/a.clj" (str "(ns a)\n(defn f [] (when a (when b (when c (when d " n ")))))")
+                    "src/b.clj" (str "(ns b) ;; " n)}))
+    (let [expected [0
+                    "src/a.clj: 1 unhealthy function, 5 commits in 12 months, 1 author knows half of it, not tested"
+                    "src/a.clj:2: f: too deep (4)"
+                    "changes with src/b.clj (5 commits)"]]
+      (is (= expected (file "src/a.clj")))
+      (testing "written otherwise"
+        (is (= expected (file "./src/../src/a.clj")))
+        (is (= expected (file (str (io/file root "src/a.clj")))))))
+    (testing "a healthy file says so"
+      (is (= [0
+              "src/b.clj: 0 unhealthy functions, 5 commits in 12 months, 1 author knows half of it, tested"
+              "changes with src/a.clj (5 commits)"]
+             (file "src/b.clj"))))
+    (testing "a file that does not parse"
+      (let [[code known error] (file "src/broken.clj")]
+        (is (= [0 "src/broken.clj: 1 commit in 12 months, 1 author knows half of it"] [code known]))
+        (is (str/starts-with? error "not analyzed: src/broken.clj - "))))
+    (testing "neither an unknown file nor a test is a success"
+      (binding [*err* (java.io.StringWriter.)]
+        (is (= [[2] [2] [2]] (map file ["src/c.clj" "test/b_test.clj" ""])))))))
+
 (deftest clognac-is-healthy
   (is (empty? (for [{:keys [file unhealthy error]} (project/analyze ".")
                     :when (or error (seq unhealthy))]

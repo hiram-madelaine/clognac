@@ -443,16 +443,47 @@
       (binding [*out* *err*] (println "not checked:" (ex-message e)))
       2)))
 
-(def ^:private OPTIONS #{"--check" "--coupling"})
+(defn- find-file
+  "Among `analyses`, that of the file at `path`, absolute or from `root`."
+  [root path analyses]
+  (let [canonical #(.getCanonicalFile (.toFile (.resolve (.toPath (io/file root)) ^String %)))
+        wanted    (canonical path)]
+    (first (filter #(= wanted (canonical (:file %))) analyses))))
+
+(defn- print-file
+  "Prints what the project knows of a file, the lines to blame, then the files that
+  change with it, with their whole path. The exit code: 0, or 2 when it is not one
+  of the source files."
+  [root path]
+  (if-let [{:keys [file unhealthy error] :as analysis} (find-file root path (:analyses (trend root (analyze root))))]
+    (do
+      (println (str file ": "
+                    (when-not error (str (summary/counted (count unhealthy) "unhealthy function") ", "))
+                    (summary/context analysis)))
+      (run! println (summary/places analysis))
+      (doseq [[other n] (summary/partners analysis)]
+        (println (str "changes with " other " (" (summary/counted n "commit") ")")))
+      (some-> (not-analyzed analysis) (println))
+      0)
+    (binding [*out* *err*]
+      (println (str "not a source file that Git knows, tests aside: " path))
+      2)))
+
+(def ^:private OPTIONS #{"--check" "--coupling" "--file"})
 
 (defn -main
   "Prints the hotspots of a repository, that of the current directory by default.
   With `--check`, what got worse on the branch, and exits with an error if any.
-  With `--coupling`, the files that change together without a require."
+  With `--coupling`, the files that change together without a require.
+  With `--file` and a path, what the project knows of this file."
   [& args]
-  (let [root (or (first (remove OPTIONS args)) ".")]
-    (case (some OPTIONS args)
+  (let [option (some OPTIONS args)
+        path   (when (= "--file" option)
+                 (or (second (drop-while (complement #{"--file"}) args)) ""))
+        root   (or (first (remove (conj OPTIONS path) args)) ".")]
+    (case option
       "--check"    (System/exit (print-check root))
       "--coupling" (print-coupling root)
+      "--file"     (System/exit (print-file root path))
       (print-hotspots root))
     (shutdown-agents)))
